@@ -1,0 +1,13 @@
+{
+  "name": "refuelhub",
+  "version": "1.0.0",
+  "description": "RefuelHub – Route-Matched Sports Nutrition Platform",
+  "scripts": {
+    "install:all": "cd backend && npm install && cd ../frontend && npm install",
+    "start:backend": "cd backend && node server.js",
+    "start:frontend": "cd frontend && npm start",
+    "build:frontend": "cd frontend && npm run build",
+    "test:backend": "cd backend && npm test",
+    "demo": "cd frontend && npm run build && cd ../backend && node server.js"
+  }
+}
