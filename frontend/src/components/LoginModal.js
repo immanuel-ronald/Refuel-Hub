@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { API } from '../config';
+import { API, apiFetch as fetch } from '../config';
 
 export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
   const [isRegister, setIsRegister] = useState(false);
@@ -32,37 +32,10 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
         throw new Error(data.error || 'Authentication failed');
       }
 
-      localStorage.setItem('refuel_token', data.token);
-      localStorage.setItem('refuel_user', JSON.stringify(data.user));
+      setPassword('');
       setLoading(false);
       onLoginSuccess(data.user);
-      onClose();
-    } catch (err) {
-      setLoading(false);
-      setError(err.message);
-    }
-  };
 
-  const quickDemoLogin = async (userEmail, userPass) => {
-    setEmail(userEmail);
-    setPassword(userPass);
-    setError('');
-    setLoading(true);
-
-    try {
-      const res = await fetch(`${API}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: userEmail, password: userPass })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Login failed');
-
-      localStorage.setItem('refuel_token', data.token);
-      localStorage.setItem('refuel_user', JSON.stringify(data.user));
-      setLoading(false);
-      onLoginSuccess(data.user);
-      onClose();
     } catch (err) {
       setLoading(false);
       setError(err.message);
@@ -91,37 +64,6 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
           </div>
         )}
 
-        {/* Quick Demo Login Buttons for Mentor Demo */}
-        <div style={{
-          background: 'var(--surface2)',
-          border: '1px dashed var(--orange)',
-          borderRadius: 'var(--radius-sm)',
-          padding: '12px',
-          marginBottom: '20px'
-        }}>
-          <div style={{ fontSize: '0.7rem', color: 'var(--orange)', fontFamily: 'Space Mono, monospace', fontWeight: 'bold', marginBottom: '8px' }}>
-            ⚡ QUICK DEMO LOGINS (1-CLICK FOR MENTOR REVIEW):
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => quickDemoLogin('crew@refuelhub.com', 'crew123')}
-              style={{ fontSize: '0.75rem', justifyContent: 'center' }}
-            >
-              🚚 Vendor Crew
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => quickDemoLogin('runner@refuelhub.com', 'runner123')}
-              style={{ fontSize: '0.75rem', justifyContent: 'center' }}
-            >
-              🏃 Runner Athlete
-            </button>
-          </div>
-        </div>
-
         <form onSubmit={handleSubmit} className="form-grid">
           {isRegister && (
             <div className="form-group">
@@ -147,9 +89,9 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
           </div>
 
           <div className="form-group">
-            <label className="form-label">Password *</label>
+            <label className="form-label">Password * (15–128 characters)</label>
             <input
-              type="password"
+              type="password" minLength={15} maxLength={128}
               value={password}
               onChange={e => setPassword(e.target.value)}
               placeholder="••••••••"

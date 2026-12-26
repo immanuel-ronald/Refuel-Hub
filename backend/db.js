@@ -143,14 +143,14 @@ function initDB() {
 
     let dirty = backfillMissingFields(data, legacyData);
 
-    const admin = data.users.find(user => user.id === 'usr-admin');
-    const adminUsername = process.env.ADMIN_USERNAME || 'admin';
-    const adminPassword = process.env.ADMIN_PASSWORD || 'refuelhub2026';
-    if (admin && (admin.username !== adminUsername || admin.email !== (process.env.ADMIN_EMAIL || admin.email) || admin.passwordHash !== adminPassword)) {
-      admin.username = adminUsername;
-      admin.email = process.env.ADMIN_EMAIL || (adminUsername.includes('@') ? adminUsername : admin.email);
-      admin.passwordHash = adminPassword;
-      dirty = true;
+    // Legacy credentials were plaintext and roles were self-assigned.
+    for (const user of data.users) {
+      if (user.authVersion !== 2) {
+        delete user.password;
+        delete user.passwordHash;
+        user.disabled = true;
+        dirty = true;
+      }
     }
 
     if (dirty) saveDB(data);
@@ -159,19 +159,7 @@ function initDB() {
 
   if (!legacyData) throw new Error('No seed data found for RefuelHub database');
 
-  const adminUsername = process.env.ADMIN_USERNAME || 'admin';
-  const adminPassword = process.env.ADMIN_PASSWORD || 'refuelhub2026';
-  if (!legacyData.users.some(user => user.username === adminUsername)) {
-    legacyData.users.unshift({
-      id: 'usr-admin',
-      username: adminUsername,
-      email: process.env.ADMIN_EMAIL || (adminUsername.includes('@') ? adminUsername : 'admin@refuelhub.local'),
-      passwordHash: adminPassword,
-      name: 'RefuelHub Vendor',
-      role: 'vendor',
-      providerId: 'prov-truck-1'
-    });
-  }
+  legacyData.users = [];
   saveDB(legacyData);
 }
 
@@ -191,4 +179,8 @@ function seedDB() {
   console.log('Database seeded successfully');
 }
 
-module.exports = { getDB, saveDB, seedDB };
+function snapshot() {
+  const database = createDatabase();
+  try { return loadDatabase(database); } finally { database.close(); }
+}
+module.exports = { getDB, saveDB, seedDB, snapshot };

@@ -1,8 +1,15 @@
 services:
   backend:
     build: ./backend
-    ports:
-      - "5000:5000"
+    environment:
+      NODE_ENV: development
+      APP_ORIGIN: http://127.0.0.1:3000
+      TRUST_PROXY: "1"
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      VENDOR_EMAIL: ${VENDOR_EMAIL:-}
+      VENDOR_PASSWORD: ${VENDOR_PASSWORD:-}
+      VENDOR_PROVIDER_ID: ${VENDOR_PROVIDER_ID:-}
     volumes:
       - refuelhub-data:/app/data
     healthcheck:
@@ -13,7 +20,7 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "3000:80"
+      - "127.0.0.1:3000:80"
     depends_on:
       backend:
         condition: service_healthy

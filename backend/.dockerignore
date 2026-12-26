@@ -1,0 +1,15 @@
+*
+!package.json
+!package-lock.json
+!server.js
+!db.js
+!db.json
+!geo.js
+!seed.js
+
+!security.js
+!store.js
+!checkout.js
+!initialize.js
+!prisma/
+!prisma/**

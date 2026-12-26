@@ -1,0 +1,84 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+
+model Account {
+  id String @id
+  email String? @unique
+  data Json
+  orders Purchase[]
+}
+
+model Provider {
+  id String @id
+  data Json
+  orders Purchase[]
+}
+
+model Product {
+  id Int @id
+  price Int
+  stock Int
+  data Json
+  lines OrderLine[]
+}
+
+model Purchase {
+  id String @id
+  sequence Int @default(autoincrement()) @unique
+  providerId String
+  provider Provider @relation(fields:[providerId],references:[id])
+  userId String?
+  customer Account? @relation(fields:[userId],references:[id])
+  requestKey String? @unique
+  fingerprint String?
+  status String
+  total Int
+  data Json
+  lines OrderLine[]
+  payment Payment?
+  events Ledger[]
+  @@index([userId,sequence])
+  @@index([providerId,status])
+}
+
+model OrderLine {
+  orderId String
+  order Purchase @relation(fields:[orderId],references:[id])
+  productId Int
+  product Product @relation(fields:[productId],references:[id])
+  quantity Int
+  price Int
+  @@id([orderId,productId])
+}
+
+model Payment {
+  orderId String @id
+  order Purchase @relation(fields:[orderId],references:[id])
+  status String
+  amountPaise Int
+  gatewayOrder String? @unique
+  gatewayPayment String? @unique
+  refundId String? @unique
+  updatedAt DateTime @updatedAt
+}
+
+model Ledger {
+  id String @id
+  orderId String
+  order Purchase @relation(fields:[orderId],references:[id])
+  kind String
+  actor String
+  createdAt DateTime @default(now())
+  @@index([orderId,createdAt])
+}
+
+model Collection {
+  name String @id
+  data Json
+}

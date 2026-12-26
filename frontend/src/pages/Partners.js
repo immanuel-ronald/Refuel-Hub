@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { API } from '../config';
+import { API, apiFetch as fetch } from '../config';
 
 const PARTNER_TYPES = ['Run Club', 'Nutrition Brand', 'Event Organizer', 'Gym / Academy', 'Sponsor', 'Other'];
 

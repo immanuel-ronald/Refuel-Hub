@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import RouteMap from '../components/RouteMap';
-import { API } from '../config';
+import { API, apiFetch as fetch } from '../config';
 
 export default function LiveLocation({ onNavigate }) {
   const [data, setData] = useState(null);

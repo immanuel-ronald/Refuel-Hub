@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { API } from '../config';
+import { attemptKey, orderAction } from "../checkout";
+import React, { useRef, useState, useEffect } from 'react';
+import { API, apiFetch as fetch } from '../config';
 
 function CalendarView({ selectedDate, onSelectDate, orderDates }) {
   const [viewMonth, setViewMonth] = useState(new Date());
@@ -74,7 +75,7 @@ function CalendarView({ selectedDate, onSelectDate, orderDates }) {
   );
 }
 
-export default function Orders({ autoOpenModal, resetModalFlag }) {
+export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
   const [orders, setOrders] = useState([]);
   const [menu, setMenu] = useState([]);
   const [providers, setProviders] = useState([]);
@@ -85,8 +86,8 @@ export default function Orders({ autoOpenModal, resetModalFlag }) {
   const [form, setForm] = useState({
     customerName: '',
     phone: '',
-    providerId: 'prov-truck-1',
-    fulfillmentMode: 'pickup',
+    providerId: providerId || 'prov-truck-1',
+    fulfillmentMode: 'hub_pickup',
     items: [],
     date: new Date().toISOString().split('T')[0],
     time: '06:30',
@@ -94,7 +95,7 @@ export default function Orders({ autoOpenModal, resetModalFlag }) {
     pickupTime: '06:45 AM',
     isGroupOrder: false,
     groupName: '',
-    paymentMethod: 'UPI'
+    paymentMethod: 'Pay at collection'
   });
 
   const fetchOrders = () => {
@@ -118,10 +119,11 @@ export default function Orders({ autoOpenModal, resetModalFlag }) {
   let filteredOrders = selectedDate === 'ALL' ? orders : orders.filter(o => o.date === selectedDate);
   if (filterType === 'preorder') filteredOrders = filteredOrders.filter(o => o.type === 'preorder');
   if (filterType === 'group') filteredOrders = filteredOrders.filter(o => o.isGroupOrder);
-  if (filterType === 'delivery') filteredOrders = filteredOrders.filter(o => o.fulfillmentMode === 'route-delivery');
+  if (filterType === 'delivery') filteredOrders = filteredOrders.filter(o => o.fulfillmentMode === 'route_handoff');
 
-  const dayRevenue = filteredOrders.reduce((s, o) => s + (o.total || 0), 0);
-  const netVendorEarnings = filteredOrders.reduce((s, o) => s + (o.vendorPayout ?? Math.round((o.total || 0) * 0.88)), 0);
+  const paidOrders = filteredOrders.filter(o => o.paymentStatus === "paid" && o.status !== "cancelled");
+  const dayRevenue = paidOrders.reduce((s, o) => s + (o.total || 0), 0);
+  const netVendorEarnings = paidOrders.reduce((s, o) => s + (o.vendorNetEarnings ?? Math.round((o.total || 0) * 0.88)), 0);
 
   const toggleItem = (itemName) => {
     setForm(f => ({
@@ -137,16 +139,20 @@ export default function Orders({ autoOpenModal, resetModalFlag }) {
 
   const calcSubtotal = () => form.items.reduce((s, itemName) => s + getItemPrice(itemName), 0);
 
+  const attempt = useRef(null);
   const submitOrder = async () => {
     if (!form.customerName || form.items.length === 0) return alert('Please enter customer name and select at least 1 menu item.');
-    await fetch(`${API}/orders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...form, subtotal: calcSubtotal() })
-    });
+    const body = JSON.stringify({ ...form, items: form.items.map(name => ({ id: menu.find(m => m.name === name)?.id, quantity: 1 })) });
+    const response = await fetch(API + '/orders', {
+      method: 'POST', body,
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': attemptKey(attempt, body) }
+    }).catch(() => null);
+    if (!response) return alert('Network error. Retry the same order to check its status.');
+    if (!response.ok) return alert((await response.json()).error || "Unable to place order");
+    attempt.current = null;
     setShowModal(false);
     setForm({
-      customerName: '', phone: '', providerId: 'prov-truck-1', fulfillmentMode: 'pickup',
+      customerName: '', phone: '', providerId: providerId || 'prov-truck-1', fulfillmentMode: 'hub_pickup',
       items: [], date: new Date().toISOString().split('T')[0], time: '06:30',
       type: 'preorder', pickupTime: '06:45 AM', isGroupOrder: false, groupName: '', paymentMethod: 'UPI'
     });
@@ -154,17 +160,20 @@ export default function Orders({ autoOpenModal, resetModalFlag }) {
   };
 
   const updateStatus = async (id, status) => {
-    await fetch(`${API}/orders/${id}`, {
+    const response = await fetch(`${API}/orders/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status })
     });
+    if (!response.ok) alert((await response.json()).error);
     fetchOrders();
   };
 
-  const deleteOrder = async (id) => {
-    if (!window.confirm('Delete this order record?')) return;
-    await fetch(`${API}/orders/${id}`, { method: 'DELETE' });
+  const settlement = async (order, action) => {
+    const message = action === 'collect' ? 'Confirm payment received' : 'Process or check full refund';
+    if (!window.confirm(message + ' for INR ' + order.total + '?')) return;
+    try { await orderAction(order.id, action); }
+    catch (error) { alert(error.message); }
     fetchOrders();
   };
 
@@ -265,8 +274,8 @@ export default function Orders({ autoOpenModal, resetModalFlag }) {
                     <td>
                       <div style={{ fontFamily: 'Space Mono, monospace', fontSize: '0.78rem' }}>{o.date} • {o.pickupTime || o.time}</div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>{o.pickupStop || o.providerName || 'Cubbon Park'}</div>
-                      <span className={`badge ${o.fulfillmentMode === 'route-delivery' ? 'badge-blue' : 'badge-orange'}`} style={{ fontSize: '0.62rem', marginTop: 4 }}>
-                        {o.fulfillmentMode === 'route-delivery' ? '🛵 Route Delivery' : '📍 Hub Pickup'}
+                      <span className={`badge ${o.fulfillmentMode === 'route_handoff' ? 'badge-blue' : 'badge-orange'}`} style={{ fontSize: '0.62rem', marginTop: 4 }}>
+                        {o.fulfillmentMode === 'route_handoff' ? '🛵 Route Delivery' : '📍 Hub Pickup'}
                       </span>
                     </td>
                     <td>
@@ -280,7 +289,7 @@ export default function Orders({ autoOpenModal, resetModalFlag }) {
                     <td>
                       <div style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '1.25rem', color: 'var(--green)' }}>₹{o.total}</div>
                       <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', fontFamily: 'Space Mono, monospace' }}>
-                        Payout ₹{o.vendorPayout ?? Math.round((o.total || 0) * 0.88)} | Fee ₹{o.platformCommission ?? Math.round((o.total || 0) * 0.12)}
+                        Payout ₹{o.vendorNetEarnings ?? Math.round((o.total || 0) * 0.88)} | Fee ₹{o.platformCommission ?? Math.round((o.total || 0) * 0.12)}
                       </div>
                     </td>
                     <td>
@@ -297,7 +306,11 @@ export default function Orders({ autoOpenModal, resetModalFlag }) {
                       </select>
                     </td>
                     <td>
-                      <button className="btn btn-danger btn-sm" onClick={() => deleteOrder(o.id)} title="Delete order record">✕</button>
+                      <div>{o.paymentStatus?.replaceAll('_', ' ')}</div>
+                      {!o.online && o.paymentStatus === 'unpaid' && o.status !== 'cancelled' &&
+                        <button className="btn btn-primary btn-sm" onClick={() => settlement(o, 'collect')}>Record payment</button>}
+                      {!providerId && ['refund_due', 'refund_pending'].includes(o.paymentStatus) &&
+                        <button className="btn btn-danger btn-sm" onClick={() => settlement(o, 'refund')}>{o.paymentStatus === 'refund_due' ? 'Full refund' : 'Check refund'}</button>}
                     </td>
                   </tr>
                 ))}
@@ -316,14 +329,14 @@ export default function Orders({ autoOpenModal, resetModalFlag }) {
                 <div className="form-group">
                   <label className="form-label">Provider / Stop</label>
                   <select value={form.providerId} onChange={e => setForm(f => ({ ...f, providerId: e.target.value }))}>
-                    {providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    {providers.filter(p => !providerId || p.id === providerId).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 </div>
                 <div className="form-group">
                   <label className="form-label">Fulfillment Mode</label>
                   <select value={form.fulfillmentMode} onChange={e => setForm(f => ({ ...f, fulfillmentMode: e.target.value }))}>
-                    <option value="pickup">Hub Self-Pickup (₹0)</option>
-                    <option value="route-delivery">Route-Side Delivery (+₹29)</option>
+                    <option value="hub_pickup">Hub Self-Pickup (₹0)</option>
+                    <option value="route_handoff">Route-Side Delivery</option>
                   </select>
                 </div>
               </div>

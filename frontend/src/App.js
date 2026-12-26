@@ -11,7 +11,7 @@ import LoginModal from './components/LoginModal';
 import Landing from './pages/Landing';
 import MenuManager from './pages/MenuManager';
 import Validation from './pages/Validation';
-import { API } from './config';
+import { API, apiFetch as fetch } from './config';
 import './styles/app.css';
 
 const NAV = [
@@ -42,9 +42,23 @@ export default function App() {
     return p === '/' || p === '';
   });
 
-  const [currentUser, setCurrentUser] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('refuel_user')) || null; } catch (error) { return null; }
-  });
+  const [currentUser, setCurrentUser] = useState(null);
+  const [checking, setChecking] = useState(true);
+  useEffect(() => {
+    localStorage.removeItem('refuel_user');
+    localStorage.removeItem('refuel_token');
+    let alive = true;
+    const expired = () => {
+      setCurrentUser(null);
+      setShowLanding(true);
+      window.history.replaceState({}, '', '/');
+    };
+    window.addEventListener('session-expired', expired);
+    fetch(API + '/auth/session').then(r => r.json()).then(data => {
+      if (alive) setCurrentUser(data.user || null);
+    }).catch(() => {}).finally(() => { if (alive) setChecking(false); });
+    return () => { alive = false; window.removeEventListener('session-expired', expired); };
+  }, []);
   const [showLoginModal, setShowLoginModal] = useState(false);
 
   useEffect(() => {
@@ -66,29 +80,15 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem('refuel_token');
-    localStorage.removeItem('refuel_user');
-    setCurrentUser(null);
-  };
-
-  const quickDemoLogin = async (role = 'customer') => {
-    const email = role === 'vendor' ? 'crew@refuelhub.com' : 'runner@refuelhub.com';
-    const password = role === 'vendor' ? 'crew123' : 'runner123';
+  const handleLogout = async () => {
     try {
-      const res = await fetch(`${API}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
-      });
-      const data = await res.json();
-      if (res.ok && data.user) {
-        localStorage.setItem('refuel_token', data.token);
-        localStorage.setItem('refuel_user', JSON.stringify(data.user));
-        setCurrentUser(data.user);
-      }
+      const response = await fetch(API + '/auth/logout', { method: 'POST' });
+      if (!response.ok) throw new Error();
+      setCurrentUser(null);
+      setPage('dashboard');
+      openHome();
     } catch {
-      // Ignore network error in offline edge cases
+      window.alert('Sign out failed. Please retry before leaving this device.');
     }
   };
 
@@ -129,6 +129,7 @@ export default function App() {
     chat: <VendorChat />
   };
 
+  if (checking) return null;
   if (showLanding) {
     return (
       <>
@@ -141,8 +142,9 @@ export default function App() {
           isOpen={showLoginModal}
           onClose={() => setShowLoginModal(false)}
           onLoginSuccess={user => {
+            setShowLoginModal(false);
             setCurrentUser(user);
-            if (user.role === 'vendor') openVendorConsole();
+            if (user.role !== 'customer') openVendorConsole();
             else openAthletePortal();
           }}
         />
@@ -163,12 +165,19 @@ export default function App() {
         <LoginModal
           isOpen={showLoginModal}
           onClose={() => setShowLoginModal(false)}
-          onLoginSuccess={user => setCurrentUser(user)}
+          onLoginSuccess={user => { setShowLoginModal(false); setCurrentUser(user); if (user.role !== "customer") openVendorConsole(); }}
         />
       </>
     );
   }
 
+  if (!currentUser || currentUser.role === 'customer') {
+    return <LoginModal isOpen onClose={openHome} onLoginSuccess={user => {
+      setCurrentUser(user);
+      if (user.role === 'customer') openAthletePortal();
+    }} />;
+  }
+  const vendor = currentUser.role === 'vendor';
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -187,7 +196,7 @@ export default function App() {
         </button>
 
         <nav className="sidebar-nav">
-          {NAV.map(n => (
+          {NAV.filter(n => !vendor || n.id === 'orders').map(n => (
             <button
               key={n.id}
               className={`nav-item ${page === n.id ? 'active' : ''}`}
@@ -205,7 +214,7 @@ export default function App() {
           ))}
         </nav>
 
-        <div className="sidebar-footer">
+        {!vendor && <div className="sidebar-footer">
           <button
             onClick={() => setPage('location')}
             className="truck-status-btn"
@@ -216,7 +225,7 @@ export default function App() {
               <span>{liveStopName} (Live)</span>
             </div>
           </button>
-        </div>
+        </div>}
       </aside>
 
       <main className="main-content">
@@ -225,24 +234,20 @@ export default function App() {
             Vendor Operations Console • Demo Data{currentUser ? ` • Signed in as ${currentUser.name}` : ''}
           </span>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            {!currentUser && (
-              <button className="btn btn-ghost btn-sm" onClick={() => quickDemoLogin('vendor')}>
-                Demo Crew Sign-In
-              </button>
-            )}
+            <button className="btn btn-ghost btn-sm" onClick={handleLogout}>Sign out</button>
             <button className="btn btn-ghost btn-sm" onClick={openHome}>Home</button>
             <button className="btn btn-primary btn-sm" onClick={openAthletePortal}>
               Open Athlete Portal ➔
             </button>
           </div>
         </div>
-        {pages[page] || <Dashboard onNavigate={navigateTo} />}
+        {vendor ? <Orders providerId={currentUser.providerId} /> : pages[page] || <Dashboard onNavigate={navigateTo} />}
       </main>
 
       <LoginModal
         isOpen={showLoginModal}
         onClose={() => setShowLoginModal(false)}
-        onLoginSuccess={user => setCurrentUser(user)}
+        onLoginSuccess={user => { setShowLoginModal(false); setCurrentUser(user); }}
       />
     </div>
   );

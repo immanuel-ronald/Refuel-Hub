@@ -4,13 +4,19 @@
   "description": "RefuelHub Mobile Food Truck Backend API",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node --env-file-if-exists=.env.local server.js",
     "dev": "nodemon server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:init": "node --env-file-if-exists=.env.local initialize.js",
+    "db:backup": "node --env-file-if-exists=.env.local backup.js"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.2",
     "cors": "^2.8.5",
     "express": "^4.18.2",
+    "prisma": "^6.19.2",
     "uuid": "^9.0.0"
   },
   "devDependencies": {

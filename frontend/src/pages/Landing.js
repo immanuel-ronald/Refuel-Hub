@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { API } from '../config';
+import { API, apiFetch as fetch } from '../config';
 
 export default function Landing({ onOpenCustomer, onOpenCrew, onOpenAuth }) {
   const [stats, setStats] = useState(null);

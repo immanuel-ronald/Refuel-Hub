@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { API } from '../config';
+import { API, apiFetch as fetch } from '../config';
 
 export default function Validation({ onNavigate }) {
   const [data, setData] = useState({ summary: {}, feedback: [], routeRequests: [] });

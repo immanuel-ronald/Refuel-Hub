@@ -1,3 +1,4 @@
+import { mapText } from '../config';
 import React, { useEffect, useRef } from 'react';
 
 export default function AthleteMap({
@@ -52,7 +53,7 @@ export default function AthleteMap({
         });
         window.L.marker([wp.lat, wp.lng], { icon })
           .addTo(layers)
-          .bindPopup(`<b>${wp.label || `Waypoint ${index + 1}`}</b>`);
+          .bindPopup(`<b>${mapText(wp.label) || `Waypoint ${index + 1}`}</b>`);
       });
     } else if (athleteOrigin && Number.isFinite(athleteOrigin.lat) && Number.isFinite(athleteOrigin.lng)) {
       bounds.push([athleteOrigin.lat, athleteOrigin.lng]);
@@ -72,13 +73,13 @@ export default function AthleteMap({
       const badgeColor = provider.isMobile ? '#ff7a1a' : provider.openNow !== false ? '#55d89a' : '#888';
       const icon = window.L.divIcon({
         className: 'provider-map-pin',
-        html: `<div style="background:${isSelected ? '#ff7a1a' : '#101b2a'};color:#fff;border:2px solid ${isSelected ? '#fff' : badgeColor};border-radius:16px;padding:4px 9px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.5)">${provider.isMobile ? '🚚' : '🥤'} ${provider.name.split(' ')[0]}</div>`
+        html: `<div style="background:${isSelected ? '#ff7a1a' : '#101b2a'};color:#fff;border:2px solid ${isSelected ? '#fff' : badgeColor};border-radius:16px;padding:4px 9px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.5)">${provider.isMobile ? '🚚' : '🥤'} ${mapText(provider.name.split(' ')[0])}</div>`
       });
       const marker = window.L.marker([provider.lat, provider.lng], { icon }).addTo(layers);
       const metricText = provider.detourMeters !== undefined
         ? `${provider.detourMeters}m detour • ${provider.routeProgressPct}% along route`
         : `${provider.distanceKm ?? ''} km away`;
-      marker.bindPopup(`<b>${provider.name}</b><br/>${provider.status}<br/>${metricText}`);
+      marker.bindPopup(`<b>${mapText(provider.name)}</b><br/>${mapText(provider.status)}<br/>${mapText(metricText)}`);
       if (onSelectProvider) {
         marker.on('click', () => onSelectProvider(provider));
       }

@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import RazorpayModal from '../components/RazorpayModal';
+import { attemptKey, orderAction, payOnline } from "../checkout";
+import React, { useRef, useCallback, useEffect, useMemo, useState } from 'react';
 import RouteMap from '../components/RouteMap';
-import { API } from '../config';
+import { API, apiFetch as fetch } from '../config';
 
 const CATEGORIES = [
   'all',
@@ -63,13 +63,14 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
   const [fulfillmentMode, setFulfillmentMode] = useState('hub_pickup'); // 'hub_pickup' | 'route_handoff'
   const [isGroupOrder, setIsGroupOrder] = useState(false);
   const [groupName, setGroupName] = useState('');
-  const [showPayment, setShowPayment] = useState(false);
-  const [paymentContext, setPaymentContext] = useState({ type: 'order', plan: null, amount: 0 });
+  const attempt = useRef(null);
+  const [online, setOnline] = useState(false);
+  const [placing, setPlacing] = useState(false);
   const [toast, setToast] = useState('');
 
   // Feedback & Route Request forms
   const [fbForm, setFbForm] = useState({
-    athleteName: currentUser?.name || 'Arjun Mehta',
+    athleteName: currentUser?.name || 'Guest',
     activity: '10K Runner',
     routeOrStop: 'Cubbon Park Heritage 5K Loop',
     providerId: 'prov-truck-1',
@@ -87,7 +88,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
     setTimeout(() => setToast(''), 3500);
   };
 
-  const activeAthleteName = currentUser?.name || 'Arjun Mehta';
+  const activeAthleteName = currentUser?.name || 'Guest';
 
   const loadCoreData = useCallback(() => {
     fetch(`${API}/menu`).then(r => r.json()).then(setMenu).catch(() => {});
@@ -100,21 +101,14 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
     }).catch(() => {});
     fetch(`${API}/business-model`).then(r => r.json()).then(setBusinessModel).catch(() => {});
     fetch(`${API}/feedback`).then(r => r.json()).then(setFeedbackData).catch(() => {});
-    fetch(`${API}/orders?customerName=${encodeURIComponent(activeAthleteName)}`)
-      .then(r => r.json())
-      .then(setOrders)
-      .catch(() => {});
-    fetch(`${API}/members`)
-      .then(r => r.json())
-      .then(list => {
-        const found = list.find(m =>
-          m.name.toLowerCase() === activeAthleteName.toLowerCase() ||
-          (currentUser?.email && (m.email || '').toLowerCase() === currentUser.email.toLowerCase())
-        );
-        setMemberInfo(found || null);
-      })
-      .catch(() => {});
-  }, [activeAthleteName, currentUser]);
+    setOrders([]);
+    setMemberInfo(null);
+    if (currentUser?.role !== 'customer') return;
+    fetch(API + '/orders').then(r => r.json()).then(list => {
+      if (Array.isArray(list)) setOrders(list);
+    }).catch(() => {});
+    fetch(API + '/members/me').then(r => r.json()).then(setMemberInfo).catch(() => {});
+  }, [currentUser]);
 
   useEffect(() => {
     loadCoreData();
@@ -220,9 +214,9 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
   // Cart Calculations & Business Model Pricing
   const allProviders = nearbyResult?.providers || [];
   const checkoutProvider = allProviders.find(p => p.id === checkoutProviderId) || allProviders[0];
-  const hasActivePass = memberInfo?.status === 'active' && (memberInfo.plan === 'weekly' || memberInfo.plan === 'monthly');
+  const hasActivePass = memberInfo?.status === 'active' && Date.parse(memberInfo.expiryDate || memberInfo.nextBillingDate) > Date.now() && (memberInfo.plan === 'weekly' || memberInfo.plan === 'monthly');
   const subtotal = useMemo(() => cart.reduce((sum, item) => sum + item.price * item.qty, 0), [cart]);
-  const discountRate = isGroupOrder ? 0.10 : (memberInfo?.plan === 'monthly' && hasActivePass ? 0.10 : memberInfo?.plan === 'weekly' && hasActivePass ? 0.05 : 0);
+  const discountRate = (memberInfo?.plan === 'monthly' && hasActivePass ? 0.10 : memberInfo?.plan === 'weekly' && hasActivePass ? 0.05 : 0);
   const discountAmount = Math.round(subtotal * discountRate);
   const baseDeliveryFee = fulfillmentMode === 'route_handoff' ? (checkoutProvider?.deliveryFee || 25) : 0;
   const deliveryFee = hasActivePass ? 0 : baseDeliveryFee;
@@ -245,88 +239,57 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
     );
   };
 
-  const openOrderCheckout = () => {
-    if (!currentUser) {
-      onOpenAuth();
-      return;
-    }
-    setPaymentContext({ type: 'order', plan: null, amount: finalTotal });
-    setShowPayment(true);
-  };
-
-  const openSubscriptionCheckout = (plan) => {
-    if (!currentUser) {
-      onOpenAuth();
-      return;
-    }
-    setPaymentContext({ type: 'subscription', plan, amount: plan.price });
-    setShowPayment(true);
-  };
-
-  const handlePaymentSuccess = async (payment) => {
+  const manageOrder = async (id, action) => {
+    if (action === 'cancel' && !window.confirm('Cancel this order?')) return;
+    setPlacing(true);
     try {
-      if (paymentContext.type === 'subscription' && paymentContext.plan) {
-        const response = await fetch(`${API}/subscriptions/checkout`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: currentUser.name,
-            email: currentUser.email,
-            phone: currentUser.phone || '',
-            plan: paymentContext.plan.id,
-            preferredStop: pickupStop,
-            paymentMethod: payment.paymentMethod,
-            paymentTxnId: payment.paymentTxnId
-          })
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Unable to activate subscription');
-        setShowPayment(false);
-        loadCoreData();
-        showNotice(`${paymentContext.plan.name} activated! Free route delivery unlocked.`);
-        return;
+      if (action === 'pay') showNotice(await payOnline(id));
+      else {
+        const order = await orderAction(id, 'cancel');
+        showNotice(order.paymentStatus === 'refund_due' ? 'Order cancelled. Refund requested.' : 'Order cancelled.');
       }
+    } catch (error) { showNotice(error.message); }
+    finally { setPlacing(false); loadCoreData(); }
+  };
 
-      const response = await fetch(`${API}/orders`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customerName: currentUser.name,
-          phone: currentUser.phone || '',
-          providerId: checkoutProvider?.id || 'prov-truck-1',
-          items: cart.map(item => `${item.name} (x${item.qty})`),
-          subtotal,
-          discountAmount,
-          deliveryFee,
-          total: finalTotal,
-          type: 'preorder',
-          fulfillmentMode,
-          routeId: routeMatchResult?.route?.id || null,
-          pickupStop,
-          pickupTime,
-          isGroupOrder,
-          groupName: isGroupOrder ? groupName : '',
-          paymentMethod: payment.paymentMethod,
-          paymentStatus: 'paid',
-          paymentTxnId: payment.paymentTxnId,
-          status: 'pending'
-        })
+  const openOrderCheckout = async () => {
+    if (!currentUser) {
+      onOpenAuth();
+      return;
+    }
+    if (placing) return;
+    if (currentUser.role !== 'customer') return showNotice('Sign in with a customer account to order.');
+    setPlacing(true);
+    try {
+      const body = JSON.stringify({
+        online, providerId: checkoutProvider?.id || 'prov-truck-1',
+        items: cart.map(item => ({ id: item.id, quantity: item.qty })),
+        expectedTotal: finalTotal, fulfillmentMode, pickupStop, pickupTime,
+        isGroupOrder, groupName: isGroupOrder ? groupName : ''
+      });
+      const response = await fetch(API + '/orders', {
+        method: 'POST', body,
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': attemptKey(attempt, body) }
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Unable to place order');
 
+      attempt.current = null;
       setCart([]);
-      setShowPayment(false);
+      setPlacing(false);
       setActiveTab('orders');
       loadCoreData();
-      showNotice(`Order ${result.id} confirmed & sent to vendor kitchen!`);
+      if (result.online && result.paymentStatus === 'unpaid' && result.status === 'pending') {
+        await manageOrder(result.id, 'pay');
+      } else showNotice('Order saved. Check My Orders for payment status.');
     } catch (error) {
-      setShowPayment(false);
+      setPlacing(false);
       showNotice(`Checkout failed: ${error.message}`);
     }
   };
 
   const rateMenuItem = async (id, rating) => {
+    if (!currentUser) return onOpenAuth();
     const res = await fetch(`${API}/menu/${id}/rate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -340,6 +303,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
 
   const submitFeedback = async (e) => {
     e.preventDefault();
+    if (!currentUser) return onOpenAuth();
     if (!fbForm.comment.trim()) return;
     const res = await fetch(`${API}/feedback`, {
       method: 'POST',
@@ -355,6 +319,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
 
   const submitRouteRequest = async (e) => {
     e.preventDefault();
+    if (!currentUser) return onOpenAuth();
     if (!reqForm.hubName.trim() || !reqForm.routeName.trim()) return;
     const res = await fetch(`${API}/route-requests`, {
       method: 'POST',
@@ -369,6 +334,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
   };
 
   const voteRouteRequest = async (id) => {
+    if (!currentUser) return onOpenAuth();
     await fetch(`${API}/route-requests/${id}/vote`, { method: 'POST' });
     loadCoreData();
   };
@@ -415,7 +381,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
               <button className="btn btn-ghost btn-sm" onClick={onLogout}>Sign out</button>
             </>
           ) : (
-            <button className="btn btn-primary btn-sm" onClick={onOpenAuth}>Sign in (Demo)</button>
+            <button className="btn btn-primary btn-sm" onClick={onOpenAuth}>Sign in</button>
           )}
           <button className="btn btn-ghost btn-sm athlete-vendor-link" onClick={onBack} aria-label="Open Vendor Console">
             <span className="athlete-action-label">Vendor Console</span><span aria-hidden="true">→</span>
@@ -822,7 +788,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
               <div>
                 <h1 className="page-title">PRE-ORDER <span>CART & CHECKOUT</span></h1>
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)', fontFamily: 'Space Mono, monospace' }}>
-                  Transparent fulfillment pricing, RefuelPass discounts & Razorpay UPI demo checkout
+                  Choose your pickup and payment details.
                 </div>
               </div>
             </div>
@@ -903,7 +869,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
 
                       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', cursor: 'pointer' }}>
                         <input type="checkbox" checked={isGroupOrder} onChange={e => setIsGroupOrder(e.target.checked)} style={{ width: 'auto' }} />
-                        Apply 10% Run Club / Squad Group Discount
+                        This is a group order
                       </label>
                       {isGroupOrder && (
                         <input
@@ -931,7 +897,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                     </div>
                     {discountAmount > 0 && (
                       <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--green)' }}>
-                        <span>{isGroupOrder ? 'Run Club Discount (10%)' : 'RefuelPass Member Discount'}</span>
+                        <span>RefuelPass Member Discount</span>
                         <span>-₹{discountAmount}</span>
                       </div>
                     )}
@@ -946,11 +912,14 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                       <span style={{ color: 'var(--green)', fontFamily: 'Bebas Neue, sans-serif', fontSize: '1.6rem' }}>₹{finalTotal}</span>
                     </div>
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', fontFamily: 'Space Mono, monospace' }}>
-                      +{Math.round(finalTotal * 0.1)} loyalty points · Platform fee {Math.round((checkoutProvider?.commissionRate || 0.12) * 100)}% settled with vendor
+                      {businessModel?.onlinePayments ? (
+                        <label><input type="checkbox" checked={online} style={{ width: 'auto' }}
+                          onChange={e => setOnline(e.target.checked)} /> Pay online with Razorpay (15 minute reservation)</label>
+                      ) : 'Pay at collection.'}
                     </div>
                   </div>
-                  <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', padding: 14 }} onClick={openOrderCheckout}>
-                    {currentUser ? `Pay ₹${finalTotal} via Razorpay UPI` : 'Sign in & Pay Securely'}
+                  <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', padding: 14 }} disabled={placing} onClick={openOrderCheckout}>
+                    {currentUser ? `Order for ₹${finalTotal} · ${online ? "Pay online" : "Pay at collection"}` : 'Sign in to order'}
                   </button>
                 </div>
               </div>
@@ -964,7 +933,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
             <div className="section-card">
               <div className="section-card-header">
                 <div className="section-card-title">MY ORDERS ({orders.length})</div>
-                <span className="badge badge-orange">{activeAthleteName}</span>
+                <button className="btn btn-ghost btn-sm" onClick={loadCoreData}>Refresh orders</button>
               </div>
               {orders.length === 0 ? (
                 <div className="empty-state">No orders yet for {activeAthleteName}. Place an order from the catalogue!</div>
@@ -977,6 +946,13 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                         <span className={`badge ${o.status === 'completed' ? 'badge-green' : o.status === 'ready' ? 'badge-blue' : o.status === 'preparing' ? 'badge-yellow' : 'badge-orange'}`}>
                           {o.status.toUpperCase()}
                         </span>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <span>{o.paymentMethod} · {o.paymentStatus?.replaceAll('_', ' ')}</span>
+                        {o.status === 'pending' && o.online && o.paymentStatus === 'unpaid' && o.expiresAt > Date.now() &&
+                          <button className="btn btn-primary btn-sm" disabled={placing} onClick={() => manageOrder(o.id, 'pay')}>Resume payment</button>}
+                        {o.status === 'pending' &&
+                          <button className="btn btn-ghost btn-sm" disabled={placing} onClick={() => manageOrder(o.id, 'cancel')}>Cancel order</button>}
                       </div>
                       <div style={{ fontWeight: 600, marginBottom: 4 }}>{(o.items || []).join(', ')}</div>
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginBottom: 8 }}>
@@ -1060,7 +1036,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
 
                 <div style={{ display: 'grid', gap: 12 }}>
                   {(businessModel?.subscriptionPlans || []).map(plan => {
-                    const isCurrent = memberInfo?.plan === plan.id && memberInfo?.status === 'active';
+                    const isCurrent = hasActivePass && memberInfo?.plan === plan.id;
                     return (
                       <div key={plan.id} style={{ padding: 14, background: 'var(--surface2)', borderRadius: 'var(--radius-sm)', border: `1px solid ${isCurrent ? 'var(--green)' : 'var(--border)'}` }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
@@ -1072,10 +1048,10 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                         </ul>
                         <button
                           className={`btn btn-sm ${isCurrent ? 'btn-green' : 'btn-primary'}`}
-                          onClick={() => openSubscriptionCheckout(plan)}
+                          disabled
                           style={{ width: '100%', justifyContent: 'center' }}
                         >
-                          {isCurrent ? '✓ Active Plan (Renew / Extend)' : `Subscribe to ${plan.name}`}
+                          {isCurrent ? 'Active plan' : 'Subscriptions unavailable'}
                         </button>
                       </div>
                     );
@@ -1097,7 +1073,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                   <div className="form-row">
                     <div className="form-group">
                       <label className="form-label">Athlete Name</label>
-                      <input value={fbForm.athleteName} onChange={e => setFbForm(f => ({ ...f, athleteName: e.target.value }))} required />
+                      <input value={activeAthleteName} readOnly />
                     </div>
                     <div className="form-group">
                       <label className="form-label">Sport / Activity</label>
@@ -1183,14 +1159,6 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
         ))}
       </nav>
 
-      <RazorpayModal
-        isOpen={showPayment}
-        onClose={() => setShowPayment(false)}
-        amount={paymentContext.amount}
-        title={paymentContext.type === 'subscription' ? `${paymentContext.plan?.name} Checkout` : 'RefuelHub Order Checkout'}
-        orderDetails={currentUser}
-        onPaymentSuccess={handlePaymentSuccess}
-      />
     </div>
   );
 }

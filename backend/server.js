@@ -1,28 +1,13 @@
 const express = require("express");
-const cors = require("cors");
+const { installSecurity } = require("./security");
 const path = require("path");
 const fs = require("fs");
 const { v4: uuidv4 } = require("uuid");
-const { getDB, saveDB } = require("./db");
+const store = require("./store");
+const checkout = require("./checkout");
 
 const app = express();
-app.use(cors());
-app.use(express.json());
 
-let data = getDB();
-let location = data.location;
-let users = data.users || [];
-let routeStops = data.routeStops || [];
-let providers = data.providers || [];
-let athleteRoutes = data.athleteRoutes || [];
-let menuItems = data.menuItems || [];
-let orders = data.orders || [];
-let members = data.members || [];
-let partners = data.partners || [];
-let athleteFeedback = data.athleteFeedback || [];
-let routeRequests = data.routeRequests || [];
-let chatMessages = data.chatMessages || [];
-let spoilageLogs = data.spoilageLogs || [];
 
 const SUBSCRIPTION_PLANS = {
   weekly: {
@@ -45,30 +30,33 @@ const SUBSCRIPTION_PLANS = {
   }
 };
 
-function persist() {
-  saveDB({
-    location,
-    users,
-    routeStops,
-    providers,
-    athleteRoutes,
-    menuItems,
-    orders,
-    members,
-    partners,
-    athleteFeedback,
-    routeRequests,
-    chatMessages,
-    spoilageLogs
-  });
+checkout.installWebhook(app);
+installSecurity(app, store);
+checkout.install(app);
+
+// Run synchronous domain handlers against a private transaction snapshot.
+// Return a response only after the database has committed successfully.
+function endpoint(keys, handler) {
+  return async (req, res, next) => {
+    try {
+      const write = !["GET", "HEAD"].includes(req.method) && req.path !== "/api/routes/match";
+      const result = await store.run(keys, write, state => {
+        const reply = {
+          code: 200,
+          status(code) { this.code = code; return this; },
+          sendStatus(code) { this.status(code).json({error:"Invalid request"}); },
+          json(body) { this.body = body; }
+        };
+        handler(req, reply, state);
+        return {code:reply.code, body:reply.body, rejected:reply.code >= 400};
+      });
+      res.status(result.code).json(result.body);
+    } catch (error) { next(error); }
+  };
 }
 
-function publicUser(user) {
-  if (!user) return null;
-  const safe = { ...user };
-  delete safe.password;
-  delete safe.passwordHash;
-  return safe;
+function fields(body, keys) {
+  return Object.fromEntries(keys.filter(key => Object.hasOwn(body, key)).map(key => [key, body[key]]));
 }
 
 // ── GEO & ROUTE MATCHING HELPERS ──────────────────────────────────────────
@@ -171,7 +159,7 @@ function pointToPolylineMetrics(pLat, pLng, waypoints) {
   };
 }
 
-function enrichProvider(provider, refLat = null, refLng = null) {
+function enrichProvider(menuItems, provider, refLat = null, refLng = null) {
   const providerMenu = menuItems.filter(item => !item.providerIds || item.providerIds.includes(provider.id));
   const availableItems = providerMenu.filter(item => item.availability !== "sold_out" && Number(item.stockCount ?? 1) > 0);
   const base = {
@@ -194,7 +182,8 @@ function enrichProvider(provider, refLat = null, refLng = null) {
 
 // ── HEALTH & AUTH ─────────────────────────────────────────────────────────
 
-app.get("/api/health", (req, res) => {
+app.get("/api/health", endpoint(["providers","athleteRoutes","menuItems"], (req, res, state) => {
+  const { providers, athleteRoutes, menuItems } = state;
   res.json({
     status: "ok",
     service: "RefuelHub API",
@@ -202,54 +191,16 @@ app.get("/api/health", (req, res) => {
     menuCount: menuItems.length,
     routesCount: athleteRoutes.length
   });
-});
+}));
 
-app.post("/api/auth/register", (req, res) => {
-  const { name, email, password, phone, role } = req.body;
-  if (!name || !email || !password) {
-    return res.status(400).json({ error: "Name, email and password are required" });
-  }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return res.status(400).json({ error: "Enter a valid email address" });
-  }
-  if (String(password).length < 6) {
-    return res.status(400).json({ error: "Password must be at least 6 characters" });
-  }
-  if (users.some(user => (user.email || "").toLowerCase() === email.toLowerCase())) {
-    return res.status(409).json({ error: "An account with this email already exists" });
-  }
-  const user = {
-    id: uuidv4(),
-    name: name.trim(),
-    email: email.toLowerCase(),
-    passwordHash: password,
-    phone: phone || "",
-    role: role === "vendor" ? "vendor" : "customer"
-  };
-  users.push(user);
-  persist();
-  res.status(201).json({ token: `demo-token-${user.id}`, user: publicUser(user) });
-});
-
-app.post("/api/auth/login", (req, res) => {
-  const email = String(req.body.email || req.body.username || "").toLowerCase();
-  const password = req.body.password;
-  const user = users.find(entry =>
-    ((entry.email || "").toLowerCase() === email || (entry.username || "").toLowerCase() === email) &&
-    (entry.passwordHash === password || entry.password === password)
-  );
-  if (!user) return res.status(401).json({ error: "Invalid email or password" });
-  res.json({ token: `demo-token-${user.id}`, user: publicUser(user) });
-});
-
-// ── LOCATION, PROVIDERS & ROUTE MATCHING ──────────────────────────────────
-
-app.get("/api/location", (req, res) => {
+app.get("/api/location", endpoint(["location","routeStops","providers"], (req, res, state) => {
+  const { location, routeStops, providers } = state;
   res.json({ location, routes: routeStops, providers });
-});
+}));
 
-app.patch("/api/location", (req, res) => {
-  location = { ...location, ...req.body, lastUpdated: new Date().toISOString() };
+app.patch("/api/location", endpoint(["location","routeStops","providers"], (req, res, state) => {
+  let { location, routeStops, providers } = state;
+  location = { ...location, ...fields(req.body, ["status","activeStopId","activeStopName","lat","lng","coldChainTemp","weatherCondition"]), lastUpdated: new Date().toISOString() };
   if (req.body.activeStopId) {
     routeStops = routeStops.map(stop => ({ ...stop, active: stop.id === req.body.activeStopId }));
   }
@@ -267,11 +218,12 @@ app.patch("/api/location", (req, res) => {
       coldChainTemp: location.coldChainTemp
     };
   }
-  persist();
+  Object.assign(state, { location, routeStops });
   res.json({ success: true, location, providers });
-});
+}));
 
-app.post("/api/location/simulate", (req, res) => {
+app.post("/api/location/simulate", endpoint(["location","routeStops","providers"], (req, res, state) => {
+  let { location, routeStops, providers } = state;
   const currentIndex = routeStops.findIndex(stop => stop.id === location.activeStopId);
   const nextIndex = (currentIndex + 1) % routeStops.length;
   const nextStop = routeStops[nextIndex];
@@ -298,21 +250,23 @@ app.post("/api/location/simulate", (req, res) => {
       isAvailable: true
     };
   }
-  persist();
+  Object.assign(state, { location, routeStops });
   res.json({ success: true, location, nextStop });
-});
+}));
 
-app.get("/api/providers", (req, res) => {
+app.get("/api/providers", endpoint(["providers","menuItems"], (req, res, state) => {
+  const { providers, menuItems } = state;
   const lat = req.query.lat !== undefined ? Number(req.query.lat) : null;
   const lng = req.query.lng !== undefined ? Number(req.query.lng) : null;
-  const enriched = providers.map(p => enrichProvider(p, lat, lng));
+  const enriched = providers.map(p => enrichProvider(menuItems, p, lat, lng));
   if (Number.isFinite(lat) && Number.isFinite(lng)) {
     enriched.sort((a, b) => a.distanceKm - b.distanceKm);
   }
   res.json(enriched);
-});
+}));
 
-app.get("/api/providers/nearby", (req, res) => {
+app.get("/api/providers/nearby", endpoint(["location","routeStops","providers","menuItems"], (req, res, state) => {
+  const { location, routeStops, providers, menuItems } = state;
   const lat = Number(req.query.lat ?? location.lat ?? 12.9757);
   const lng = Number(req.query.lng ?? location.lng ?? 77.5929);
   const radiusKm = Number(req.query.radiusKm ?? 5);
@@ -327,7 +281,7 @@ app.get("/api/providers/nearby", (req, res) => {
   }
 
   let results = providers.map(p => {
-    const item = enrichProvider(p, lat, lng);
+    const item = enrichProvider(menuItems, p, lat, lng);
     return {
       ...item,
       withinRadius: item.distanceKm <= radiusKm
@@ -364,13 +318,16 @@ app.get("/api/providers/nearby", (req, res) => {
     providers: results,
     nearbyStops
   });
-});
+}));
 
-app.patch("/api/providers/:id", (req, res) => {
+app.patch("/api/providers/:id", endpoint(["location","routeStops","providers","menuItems"], (req, res, state) => {
+  let { location, routeStops, providers, menuItems } = state;
   const idx = providers.findIndex(p => p.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: "Provider not found" });
 
-  const updates = { ...req.body };
+  const updates = fields(req.body, ["activeStopId", "isAvailable", "status", "coldChainTemp", "prepTimeAvg"]);
+  if (("isAvailable" in updates && typeof updates.isAvailable !== "boolean") ||
+      Object.keys(updates).some(k => k !== "isAvailable" && typeof updates[k] !== "string")) return res.sendStatus(400);
   if (updates.activeStopId) {
     const stop = routeStops.find(s => s.id === updates.activeStopId);
     if (stop) {
@@ -397,15 +354,17 @@ app.patch("/api/providers/:id", (req, res) => {
     routeStops = routeStops.map(s => ({ ...s, active: s.id === providers[idx].activeStopId }));
   }
 
-  persist();
-  res.json(enrichProvider(providers[idx]));
-});
+  Object.assign(state, { location, routeStops });
+  res.json(enrichProvider(menuItems, providers[idx]));
+}));
 
-app.get("/api/routes", (req, res) => {
+app.get("/api/routes", endpoint(["routeStops","athleteRoutes"], (req, res, state) => {
+  const { routeStops, athleteRoutes } = state;
   res.json({ routes: athleteRoutes, stops: routeStops });
-});
+}));
 
-app.post("/api/routes/stops", (req, res) => {
+app.post("/api/routes/stops", endpoint(["routeStops"], (req, res, state) => {
+  const { routeStops } = state;
   const { name, area, lat, lng, time, expectedFootfall } = req.body;
   if (!name || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
     return res.status(400).json({ error: "Stop name and valid lat/lng coordinates are required" });
@@ -422,11 +381,10 @@ app.post("/api/routes/stops", (req, res) => {
     active: false
   };
   routeStops.push(stop);
-  persist();
   res.status(201).json(stop);
-});
+}));
 
-function handleRouteMatch(params, res) {
+function handleRouteMatch(params, res, {athleteRoutes, providers, menuItems, routeStops, location}) {
   const maxDetourKm = Number(params.maxDetourKm ?? 1.5);
   if (!Number.isFinite(maxDetourKm) || maxDetourKm < 0 || maxDetourKm > 50) {
     return res.status(400).json({ error: "Maximum detour must be between 0 and 50 km" });
@@ -508,7 +466,7 @@ function handleRouteMatch(params, res) {
     }
 
     return {
-      ...enrichProvider(provider),
+      ...enrichProvider(menuItems, provider),
       detourKm: metrics.minDetourKm,
       routeKmMark: metrics.routeDistanceAtNearestKm,
       progressPct: metrics.progressPct,
@@ -549,12 +507,19 @@ function handleRouteMatch(params, res) {
   });
 }
 
-app.post("/api/routes/match", (req, res) => handleRouteMatch(req.body || {}, res));
-app.get("/api/routes/match", (req, res) => handleRouteMatch(req.query || {}, res));
+app.post("/api/routes/match", endpoint(["location","routeStops","providers","athleteRoutes","menuItems"], (req, res, state) => {
+  const { location, routeStops, providers, athleteRoutes, menuItems } = state;
+  handleRouteMatch(req.body || {}, res, state);
+}));
+app.get("/api/routes/match", endpoint(["location","routeStops","providers","athleteRoutes","menuItems"], (req, res, state) => {
+  const { location, routeStops, providers, athleteRoutes, menuItems } = state;
+  handleRouteMatch(req.query || {}, res, state);
+}));
 
 // ── NUTRITION CATALOGUE & INVENTORY ───────────────────────────────────────
 
-app.get("/api/menu", (req, res) => {
+app.get("/api/menu", endpoint(["menuItems"], (req, res, state) => {
+  const { menuItems } = state;
   let result = [...menuItems];
   if (req.query.providerId) {
     result = result.filter(item => !item.providerIds || item.providerIds.includes(req.query.providerId));
@@ -577,16 +542,17 @@ app.get("/api/menu", (req, res) => {
     );
   }
   res.json(result);
-});
+}));
 
-app.post("/api/menu", (req, res) => {
+app.post("/api/menu", endpoint(["menuItems"], (req, res, state) => {
+  const { menuItems } = state;
   const { name, price, category, calories, protein, carbs, fat, macroTag, dietaryTags, prepTime, providerIds, icon, stockCount } = req.body;
-  if (!name || !Number.isFinite(Number(price)) || Number(price) <= 0) {
+  if (typeof name !== "string" || !name.trim() || Number(price) > 100000 || !Number.isSafeInteger(Number(price)) || Number(price) <= 0) {
     return res.status(400).json({ error: "Item name and valid price are required" });
   }
   const nextId = menuItems.reduce((max, i) => Math.max(max, Number(i.id) || 0), 0) + 1;
   const parsedStock = stockCount === undefined ? 20 : Number(stockCount);
-  if (!Number.isFinite(parsedStock) || parsedStock < 0) {
+  if (!Number.isSafeInteger(parsedStock) || parsedStock < 0) {
     return res.status(400).json({ error: "Stock count must be a non-negative number" });
   }
   const item = {
@@ -610,17 +576,19 @@ app.post("/api/menu", (req, res) => {
     providerIds: Array.isArray(providerIds) && providerIds.length > 0 ? providerIds : ["prov-truck-1"]
   };
   menuItems.push(item);
-  persist();
   res.status(201).json(item);
-});
+}));
 
-app.patch("/api/menu/:id", (req, res) => {
+app.patch("/api/menu/:id", endpoint(["menuItems"], (req, res, state) => {
+  const { menuItems } = state;
   const index = menuItems.findIndex(item => String(item.id) === String(req.params.id));
   if (index === -1) return res.status(404).json({ error: "Menu item not found" });
-  const updates = { ...req.body };
+  const updates = fields(req.body, ["price", "stockCount", "availability", "providerIds", "popular"]);
+  if (("price" in updates && (!Number.isSafeInteger(updates.price) || updates.price <= 0 || updates.price > 100000)) ||
+      ("providerIds" in updates && !Array.isArray(updates.providerIds))) return res.sendStatus(400);
   if (updates.stockCount !== undefined) {
     updates.stockCount = Number(updates.stockCount);
-    if (!Number.isFinite(updates.stockCount) || updates.stockCount < 0) {
+    if (!Number.isSafeInteger(updates.stockCount) || updates.stockCount < 0) {
       return res.status(400).json({ error: "Stock count must be a non-negative number" });
     }
     if (updates.stockCount === 0) updates.availability = "sold_out";
@@ -629,11 +597,11 @@ app.patch("/api/menu/:id", (req, res) => {
     }
   }
   menuItems[index] = { ...menuItems[index], ...updates };
-  persist();
   res.json(menuItems[index]);
-});
+}));
 
-app.post("/api/menu/:id/rate", (req, res) => {
+app.post("/api/menu/:id/rate", endpoint(["menuItems"], (req, res, state) => {
+  const { menuItems } = state;
   const index = menuItems.findIndex(item => String(item.id) === req.params.id);
   if (index === -1) return res.status(404).json({ error: "Menu item not found" });
   const rating = Number(req.body.rating);
@@ -644,13 +612,13 @@ app.post("/api/menu/:id/rate", (req, res) => {
   const reviewCount = (item.reviewCount || 0) + 1;
   item.rating = Number(((((item.rating || 0) * (reviewCount - 1)) + rating) / reviewCount).toFixed(1));
   item.reviewCount = reviewCount;
-  persist();
   res.json(item);
-});
+}));
 
 // ── BUSINESS MODEL & SUBSCRIPTIONS ────────────────────────────────────────
 
-app.get("/api/business-model", (req, res) => {
+app.get("/api/business-model", endpoint(["providers","orders","members"], (req, res, state) => {
+  const { providers, orders, members } = state;
   const gmvTotal = orders.reduce((s, o) => s + (o.total || 0), 0);
   const commissionRevenue = orders.reduce((s, o) => s + (o.platformCommission ?? Math.round((o.total || 0) * 0.12)), 0);
   const deliveryFeeRevenue = orders.reduce((s, o) => s + (o.deliveryFee || 0), 0);
@@ -662,6 +630,7 @@ app.get("/api/business-model", (req, res) => {
   }, 0);
 
   res.json({
+    onlinePayments: checkout.enabled,
     commissionTiers: [
       { label: "RefuelHub Fleet Hubs", rate: "12%", description: "Co-branded mobile trucks & hydration vans" },
       { label: "Partner Kitchens & Pods", rate: "15%", description: "Third-party sports nutrition providers along routes" }
@@ -671,7 +640,7 @@ app.get("/api/business-model", (req, res) => {
       route_handoff: { fee: 25, label: "Route-Side Handoff (₹0 with RefuelPass)" }
     },
     subscriptionPlans: Object.values(SUBSCRIPTION_PLANS),
-    liveTotals: {
+    liveTotals: req.user?.role !== "admin" ? undefined : {
       gmvTotal,
       commissionRevenue,
       deliveryFeeRevenue,
@@ -679,66 +648,17 @@ app.get("/api/business-model", (req, res) => {
       activeSubscribers: activeMembers.length
     }
   });
-});
+}));
 
-app.post("/api/subscriptions/checkout", (req, res) => {
-  const { name, email, phone, plan, preferredStop, paymentMethod, paymentTxnId } = req.body;
-  const planConfig = SUBSCRIPTION_PLANS[plan];
-  if (!planConfig) return res.status(400).json({ error: "Valid subscription plan (weekly or monthly) is required" });
-  if (!name) return res.status(400).json({ error: "Athlete name is required" });
+app.get("/api/members/me", endpoint(["members"], (req, res, state) => {
+  const { members } = state;
+  res.json(members.find(m => m.userId === req.user.id) || null);
+}));
 
-  const existingIndex = members.findIndex(m =>
-    (email && (m.email || "").toLowerCase() === email.toLowerCase()) ||
-    m.name.toLowerCase() === name.trim().toLowerCase()
-  );
-
-  const nextBillingDate = new Date(Date.now() + planConfig.durationDays * 86400000).toISOString().split("T")[0];
-  let member;
-
-  if (existingIndex !== -1) {
-    member = {
-      ...members[existingIndex],
-      plan: planConfig.id,
-      planPrice: planConfig.price,
-      status: "active",
-      preferredStop: preferredStop || members[existingIndex].preferredStop,
-      nextBillingDate,
-      loyaltyPoints: (members[existingIndex].loyaltyPoints || 0) + 100,
-      lastPaymentTxnId: paymentTxnId || `sub_${uuidv4().slice(0, 8)}`,
-      lastPaymentMethod: paymentMethod || "Razorpay UPI"
-    };
-    members[existingIndex] = member;
-  } else {
-    member = {
-      id: `mem-${uuidv4().slice(0, 8)}`,
-      name: name.trim(),
-      phone: phone || "",
-      email: email || "",
-      plan: planConfig.id,
-      planPrice: planConfig.price,
-      joinDate: new Date().toISOString().split("T")[0],
-      nextBillingDate,
-      status: "active",
-      totalOrders: 0,
-      streakCount: 1,
-      loyaltyPoints: 100,
-      freeRewardsAvailable: 0,
-      referralCode: `${name.trim().split(" ")[0].toUpperCase()}-REFUEL`,
-      totalReferrals: 0,
-      preferredStop: preferredStop || "Cubbon Park Main Gate",
-      lastPaymentTxnId: paymentTxnId || `sub_${uuidv4().slice(0, 8)}`
-    };
-    members.unshift(member);
-  }
-
-  persist();
-  res.status(201).json({ success: true, member, plan: planConfig });
-});
-
-// ── ORDERS ────────────────────────────────────────────────────────────────
-
-app.get("/api/orders", (req, res) => {
-  let result = [...orders];
+app.get("/api/orders", endpoint(["orders"], (req, res, state) => {
+  const { orders } = state;
+  let result = orders.filter(order => req.user.role === "admin" ||
+    (req.user.role === "vendor" ? order.providerId === req.user.providerId : order.userId === req.user.id));
   if (req.query.date) result = result.filter(order => order.date === req.query.date);
   if (req.query.providerId) result = result.filter(order => order.providerId === req.query.providerId);
   if (req.query.customerName) {
@@ -746,55 +666,68 @@ app.get("/api/orders", (req, res) => {
       String(order.customerName || "").toLowerCase() === String(req.query.customerName).toLowerCase()
     );
   }
-  res.json(result);
-});
+  res.json(result.map(checkout.present));
+}));
 
-app.post("/api/orders", (req, res) => {
-  if (!req.body.customerName || !Array.isArray(req.body.items) || req.body.items.length === 0) {
-    return res.status(400).json({ error: "Customer name and at least one item are required" });
+app.post("/api/orders", endpoint(["providers","menuItems","orders","members"], (req, res, state) => {
+  const { providers, menuItems, orders, members } = state;
+  const { items, providerId, fulfillmentMode = "hub_pickup" } = req.body;
+  const customer = req.user.role === "customer";
+  if (req.user.role === "vendor" && providerId !== req.user.providerId) return res.sendStatus(403);
+  const provider = providers.find(p => p.id === providerId);
+  if (!provider?.isAvailable || provider.status === "Offline" ||
+      !["hub_pickup", "route_handoff"].includes(fulfillmentMode) ||
+      !Array.isArray(items) || !items.length || items.length > 40 ||
+      (!customer && (typeof req.body.customerName !== "string" || !req.body.customerName.trim())) ||
+      ["pickupStop","pickupTime","groupName","date","time","phone"].some(k =>
+        req.body[k] !== undefined && (typeof req.body[k] !== "string" || req.body[k].length > 120))) {
+    return res.status(400).json({ error: "Check provider, cart and pickup details" });
   }
-  const total = Number(req.body.total);
-  if (!Number.isFinite(total) || total <= 0) {
-    return res.status(400).json({ error: "A valid order total is required" });
-  }
-
+  const attempt = checkout.attempt(req, orders);
+  if (attempt.previous) return res.json(checkout.present(attempt.previous));
+  if (attempt.error) return res.status(attempt.code).json({ error: attempt.error });
   const stockReservations = new Map();
-  if (req.body.type === "preorder") {
-    for (const orderLine of req.body.items) {
-      const match = String(orderLine).match(/^(.*?)\s+\(x(\d+)\)$/i);
-      const itemName = (match ? match[1] : String(orderLine)).trim().toLowerCase();
-      const quantity = match ? Number(match[2]) : 1;
-      if (!Number.isInteger(quantity) || quantity < 1) {
-        return res.status(400).json({ error: "Order item quantities must be positive whole numbers" });
-      }
-      const menuItem = menuItems.find(item => item.name.trim().toLowerCase() === itemName);
-      if (!menuItem) {
-        return res.status(400).json({ error: `Nutrition item "${itemName}" was not found` });
-      }
-      const availableStock = Number(menuItem.stockCount ?? 0) - (stockReservations.get(menuItem.id) || 0);
-      if (menuItem.availability === "sold_out" || availableStock < quantity) {
-        return res.status(409).json({ error: `${menuItem.name} is unavailable in the requested quantity` });
-      }
-      stockReservations.set(menuItem.id, (stockReservations.get(menuItem.id) || 0) + quantity);
+  const lines = [];
+  let subtotal = 0;
+  for (const line of items) {
+    const item = menuItems.find(m => m.id === line?.id);
+    if (!item || !item.providerIds?.includes(providerId) || !Number.isInteger(line.quantity) ||
+        line.quantity < 1 || line.quantity > 100 || !Number.isSafeInteger(item.price) || item.price <= 0) {
+      return res.status(400).json({ error: "Invalid menu item, provider or quantity" });
     }
+    const quantity = (stockReservations.get(item.id) || 0) + line.quantity;
+    if (item.availability === "sold_out" || !Number.isInteger(item.stockCount) || quantity > item.stockCount) {
+      return res.status(409).json({ error: item.name + " is unavailable in the requested quantity" });
+    }
+    stockReservations.set(item.id, quantity);
+    subtotal += item.price * line.quantity;
+    lines.push(item.name + " (x" + line.quantity + ")");
   }
-
-  const provider = providers.find(p => p.id === req.body.providerId) || providers[0];
-  const commissionRate = provider ? provider.commissionRate : 0.12;
-  const fulfillmentMode = req.body.fulfillmentMode || "hub_pickup";
-  const deliveryFee = Number.isFinite(Number(req.body.deliveryFee))
-    ? Number(req.body.deliveryFee)
-    : (fulfillmentMode === "route_handoff" ? (provider?.deliveryFee || 25) : 0);
-
-  const subtotal = Number.isFinite(Number(req.body.subtotal)) ? Number(req.body.subtotal) : total;
-  const discountAmount = Number(req.body.discountAmount || 0);
+  const pass = members.find(m => m.userId === req.user.id && m.status === "active" &&
+    ["weekly","monthly"].includes(m.plan) && Date.parse(m.expiryDate || m.nextBillingDate) > Date.now());
+  const discountAmount = pass ? Math.round(subtotal * SUBSCRIPTION_PLANS[pass.plan].shakeDiscountPct / 100) : 0;
+  const deliveryFee = fulfillmentMode === "route_handoff" && !pass ? (provider.deliveryFee ?? 25) : 0;
+  const total = subtotal - discountAmount + deliveryFee;
+  if (req.body.expectedTotal !== undefined && req.body.expectedTotal !== total) {
+    return res.status(409).json({ error: "Price changed. Refresh the cart before ordering." });
+  }
+  const commissionRate = provider.commissionRate ?? 0.12;
   const netFoodTotal = Math.max(0, total - deliveryFee);
   const platformCommission = Math.round(netFoodTotal * commissionRate);
   const vendorNetEarnings = Math.max(0, netFoodTotal - platformCommission);
 
   const order = {
-    id: `ord-${uuidv4().slice(0, 8)}`,
-    ...req.body,
+    id: "ord-" + uuidv4(),
+    ...attempt,
+    lines: Array.from(stockReservations, ([productId,quantity]) => ({
+      productId, quantity, price:menuItems.find(m => m.id === productId).price
+    })),
+    ...fields(req.body, ["pickupStop", "pickupTime", "groupName"]),
+    userId: customer ? req.user.id : null,
+    customerName: customer ? req.user.name : req.body.customerName,
+    phone: customer ? req.user.phone : req.body.phone,
+    items: lines,
+    type: "preorder",
     providerId: provider?.id || "prov-truck-1",
     providerName: provider?.name || "RefuelHub Flagship Truck #1",
     fulfillmentMode,
@@ -804,15 +737,16 @@ app.post("/api/orders", (req, res) => {
     total,
     platformCommission,
     vendorNetEarnings,
-    date: req.body.date || new Date().toISOString().split("T")[0],
-    time: req.body.time || new Date().toTimeString().slice(0, 5),
-    status: req.body.status || "pending",
-    paymentMethod: req.body.paymentMethod || "Razorpay UPI",
-    paymentStatus: req.body.paymentStatus || "paid",
+    date: (!customer && req.body.date) || new Date().toISOString().split("T")[0],
+    time: (!customer && req.body.time) || new Date().toTimeString().slice(0, 5),
+    status: "pending",
+    paymentMethod: "Pay at collection",
+    paymentStatus: "unpaid",
     isGroupOrder: Boolean(req.body.isGroupOrder),
     loyaltyPointsEarned: Math.round(total * 0.1)
   };
 
+  checkout.reserve(order, req.user);
   orders.unshift(order);
   for (const [itemId, quantity] of stockReservations) {
     const item = menuItems.find(menuItem => menuItem.id === itemId);
@@ -820,76 +754,24 @@ app.post("/api/orders", (req, res) => {
     item.availability = item.stockCount === 0 ? "sold_out" : item.stockCount <= 5 ? "low_stock" : "available";
   }
 
-  // Sync member loyalty points & order count if customer is a member
-  const memberIdx = members.findIndex(m => m.name.toLowerCase() === String(order.customerName).toLowerCase());
-  if (memberIdx !== -1) {
-    const m = members[memberIdx];
-    const nextStreak = (m.streakCount || 0) + 1;
-    members[memberIdx] = {
-      ...m,
-      totalOrders: (m.totalOrders || 0) + 1,
-      streakCount: nextStreak,
-      loyaltyPoints: (m.loyaltyPoints || 0) + order.loyaltyPointsEarned,
-      freeRewardsAvailable: (m.freeRewardsAvailable || 0) + (nextStreak % 5 === 0 ? 1 : 0)
-    };
-  }
+  res.status(201).json(checkout.present(order));
+}));
 
-  persist();
-  res.status(201).json(order);
-});
+const memberFields = ["name", "phone", "email", "preferredStop", "plan", "status", "userId", "expiryDate"];
+const partnerFields = ["name", "contactPerson", "phone", "email", "type", "notes", "preferredStop", "discountRate"];
+app.get("/api/members", endpoint(["members"], (req, res, state) => {
+  const { members } = state;
+  res.json(members);
+}));
 
-app.patch("/api/orders/:id", (req, res) => {
-  const index = orders.findIndex(order => order.id === req.params.id);
-  if (index === -1) return res.status(404).json({ error: "Order not found" });
-  orders[index] = { ...orders[index], ...req.body };
-  persist();
-  res.json(orders[index]);
-});
-
-app.delete("/api/orders/:id", (req, res) => {
-  const exists = orders.some(order => order.id === req.params.id);
-  if (!exists) return res.status(404).json({ error: "Order not found" });
-  orders = orders.filter(order => order.id !== req.params.id);
-  persist();
-  res.json({ success: true });
-});
-
-// ── PAYMENTS (DEMO GATEWAY) ───────────────────────────────────────────────
-
-app.post("/api/payments/create-order", (req, res) => {
-  const amount = Number(req.body.amount);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return res.status(400).json({ error: "A valid payment amount is required" });
-  }
-  res.status(201).json({
-    razorpayOrderId: `order_${uuidv4().replace(/-/g, "").slice(0, 16)}`,
-    amount,
-    currency: "INR",
-    status: "created"
-  });
-});
-
-app.post("/api/payments/verify", (req, res) => {
-  if (!req.body.razorpayOrderId) return res.status(400).json({ error: "Payment order is required" });
-  res.json({
-    success: true,
-    transactionId: `txn_${uuidv4().replace(/-/g, "").slice(0, 16)}`,
-    paymentStatus: "paid",
-    paymentMethod: req.body.paymentMethod || "Razorpay UPI"
-  });
-});
-
-// ── MEMBERS & PARTNERS ────────────────────────────────────────────────────
-
-app.get("/api/members", (req, res) => res.json(members));
-
-app.post("/api/members", (req, res) => {
+app.post("/api/members", endpoint(["members"], (req, res, state) => {
+  const { members } = state;
   if (!req.body.name) return res.status(400).json({ error: "Member name is required" });
   const plan = req.body.plan || "monthly";
   const planPrice = SUBSCRIPTION_PLANS[plan]?.price || 1499;
   const member = {
     id: uuidv4(),
-    ...req.body,
+    ...fields(req.body, memberFields),
     plan,
     planPrice,
     joinDate: new Date().toISOString().split("T")[0],
@@ -902,11 +784,11 @@ app.post("/api/members", (req, res) => {
     referralCode: `${String(req.body.name).split(" ")[0].toUpperCase()}-REFUEL`
   };
   members.unshift(member);
-  persist();
   res.status(201).json(member);
-});
+}));
 
-app.post("/api/members/:id/streak", (req, res) => {
+app.post("/api/members/:id/streak", endpoint(["members"], (req, res, state) => {
+  const { members } = state;
   const index = members.findIndex(member => member.id === req.params.id);
   if (index === -1) return res.status(404).json({ error: "Member not found" });
   const member = members[index];
@@ -917,53 +799,59 @@ app.post("/api/members/:id/streak", (req, res) => {
     loyaltyPoints: (member.loyaltyPoints || 0) + 25,
     freeRewardsAvailable: (member.freeRewardsAvailable || 0) + (streakCount % 5 === 0 ? 1 : 0)
   };
-  persist();
   res.json(members[index]);
-});
+}));
 
-app.patch("/api/members/:id", (req, res) => {
+app.patch("/api/members/:id", endpoint(["members"], (req, res, state) => {
+  const { members } = state;
   const index = members.findIndex(member => member.id === req.params.id);
   if (index === -1) return res.status(404).json({ error: "Member not found" });
-  members[index] = { ...members[index], ...req.body };
-  persist();
+  members[index] = { ...members[index], ...fields(req.body, memberFields) };
   res.json(members[index]);
-});
+}));
 
-app.delete("/api/members/:id", (req, res) => {
+app.delete("/api/members/:id", endpoint(["members"], (req, res, state) => {
+  let { members } = state;
   if (!members.some(member => member.id === req.params.id)) return res.status(404).json({ error: "Member not found" });
   members = members.filter(member => member.id !== req.params.id);
-  persist();
+  Object.assign(state, { members });
   res.json({ success: true });
-});
+}));
 
-app.get("/api/partners", (req, res) => res.json(partners));
+app.get("/api/partners", endpoint(["partners"], (req, res, state) => {
+  const { partners } = state;
+  res.json(partners);
+}));
 
-app.post("/api/partners", (req, res) => {
+app.post("/api/partners", endpoint(["partners"], (req, res, state) => {
+  const { partners } = state;
   if (!req.body.name) return res.status(400).json({ error: "Partner name is required" });
-  const partner = { id: uuidv4(), ...req.body };
+  const partner = { id: uuidv4(), ...fields(req.body, partnerFields) };
   partners.unshift(partner);
-  persist();
   res.status(201).json(partner);
-});
+}));
 
-app.patch("/api/partners/:id", (req, res) => {
+app.patch("/api/partners/:id", endpoint(["partners"], (req, res, state) => {
+  const { partners } = state;
   const index = partners.findIndex(partner => partner.id === req.params.id);
   if (index === -1) return res.status(404).json({ error: "Partner not found" });
-  partners[index] = { ...partners[index], ...req.body };
-  persist();
+  partners[index] = { ...partners[index], ...fields(req.body, partnerFields) };
   res.json(partners[index]);
-});
+}));
 
-app.delete("/api/partners/:id", (req, res) => {
+app.delete("/api/partners/:id", endpoint(["partners"], (req, res, state) => {
+  let { partners } = state;
   if (!partners.some(partner => partner.id === req.params.id)) return res.status(404).json({ error: "Partner not found" });
   partners = partners.filter(partner => partner.id !== req.params.id);
-  persist();
+  Object.assign(state, { partners });
   res.json({ success: true });
-});
+}));
 
 // ── ATHLETE VALIDATION FEEDBACK & ROUTE REQUESTS ──────────────────────────
 
-app.get("/api/feedback", (req, res) => {
+const publicRequest = r => fields(r, ["id","hubName","routeName","preferredTime","votes"]);
+app.get("/api/feedback", endpoint(["athleteFeedback","routeRequests"], (req, res, state) => {
+  const { athleteFeedback, routeRequests } = state;
   const totalResponses = athleteFeedback.length;
   const avgRating = totalResponses
     ? Number((athleteFeedback.reduce((s, f) => s + Number(f.rating || 5), 0) / totalResponses).toFixed(2))
@@ -972,8 +860,8 @@ app.get("/api/feedback", (req, res) => {
   const recommendRatePct = totalResponses ? Math.round((recommendCount / totalResponses) * 100) : 0;
   const verifiedCount = athleteFeedback.filter(f => f.verifiedOrder).length;
 
-  const categoryCounts = {};
-  const willingnessCounts = {};
+  const categoryCounts = Object.create(null);
+  const willingnessCounts = Object.create(null);
   for (const fb of athleteFeedback) {
     const cat = fb.category || "General";
     categoryCounts[cat] = (categoryCounts[cat] || 0) + 1;
@@ -992,22 +880,20 @@ app.get("/api/feedback", (req, res) => {
       categoryCounts,
       willingnessCounts
     },
-    feedback: athleteFeedback,
-    routeRequests: sortedRequests
+    feedback: req.user?.role === "admin" ? athleteFeedback : [],
+    routeRequests: req.user?.role === "admin" ? sortedRequests : sortedRequests.map(publicRequest)
   });
-});
+}));
 
-app.post("/api/feedback", (req, res) => {
-  const { athleteName, activity, routeOrStop, providerId, rating, category, wouldRecommend, willingnessToPay, comment, orderId } = req.body;
+app.post("/api/feedback", endpoint(["location","providers","orders","athleteFeedback"], (req, res, state) => {
+  const { location, providers, orders, athleteFeedback } = state;
+  const athleteName = req.user.name;
+  const { activity, routeOrStop, providerId, rating, category, wouldRecommend, willingnessToPay, comment, orderId } = req.body;
   const numRating = Number(rating);
-  if (!athleteName || !comment || !Number.isFinite(numRating) || numRating < 1 || numRating > 5) {
+  if (typeof comment !== "string" || !comment.trim() || !Number.isFinite(numRating) || numRating < 1 || numRating > 5) {
     return res.status(400).json({ error: "Athlete name, comment, and a rating (1-5) are required" });
   }
-  const normalizedAthleteName = athleteName.trim().toLowerCase();
-  const matchingOrder = orders.find(order =>
-    String(order.customerName || "").trim().toLowerCase() === normalizedAthleteName &&
-    (!orderId || order.id === orderId)
-  );
+  const matchingOrder = orders.find(order => order.userId === req.user.id && order.id === orderId);
   if (orderId && !matchingOrder) {
     return res.status(400).json({ error: "The supplied order does not belong to this athlete" });
   }
@@ -1041,13 +927,14 @@ app.post("/api/feedback", (req, res) => {
     }
   }
 
-  persist();
   res.status(201).json(entry);
-});
+}));
 
-app.post("/api/route-requests", (req, res) => {
-  const { athleteName, hubName, routeName, preferredTime, lat, lng } = req.body;
-  if (!hubName || !routeName) {
+app.post("/api/route-requests", endpoint(["location","routeRequests"], (req, res, state) => {
+  const { location, routeRequests } = state;
+  const athleteName = req.user.name;
+  const { hubName, routeName, preferredTime, lat, lng } = req.body;
+  if (typeof hubName !== "string" || typeof routeName !== "string" || !hubName.trim() || !routeName.trim()) {
     return res.status(400).json({ error: "Hub name and route name are required" });
   }
   if ((lat === undefined) !== (lng === undefined)) {
@@ -1071,40 +958,43 @@ app.post("/api/route-requests", (req, res) => {
     createdAt: new Date().toISOString()
   };
   routeRequests.unshift(reqItem);
-  persist();
   res.status(201).json(reqItem);
-});
+}));
 
-app.post("/api/route-requests/:id/vote", (req, res) => {
+app.post("/api/route-requests/:id/vote", endpoint(["routeRequests"], (req, res, state) => {
+  const { routeRequests } = state;
   const idx = routeRequests.findIndex(r => r.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: "Route request not found" });
   routeRequests[idx].votes = (routeRequests[idx].votes || 0) + 1;
-  persist();
-  res.json(routeRequests[idx]);
-});
+  res.json(publicRequest(routeRequests[idx]));
+}));
 
 // ── CHAT ──────────────────────────────────────────────────────────────────
 
-app.get("/api/chat", (req, res) => res.json(chatMessages));
+app.get("/api/chat", endpoint(["chatMessages"], (req, res, state) => {
+  const { chatMessages } = state;
+  res.json(chatMessages);
+}));
 
-app.post("/api/chat", (req, res) => {
+app.post("/api/chat", endpoint(["chatMessages"], (req, res, state) => {
+  const { chatMessages } = state;
   if (!req.body.text) return res.status(400).json({ error: "Message text is required" });
   const nextId = chatMessages.reduce((m, msg) => Math.max(m, Number(msg.id) || 0), 0) + 1;
   const message = {
     id: nextId,
-    sender: req.body.sender || "customer",
-    name: req.body.name || "Runner",
+    sender: req.user.role,
+    name: req.user.name,
     text: req.body.text,
     time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })
   };
   chatMessages.push(message);
-  persist();
   res.status(201).json(message);
-});
+}));
 
 // ── ANALYTICS, EARNINGS & FINANCIAL PROJECTIONS ───────────────────────────
 
-app.get("/api/analytics", (req, res) => {
+app.get("/api/analytics", endpoint(["routeStops","providers","orders","members","spoilageLogs"], (req, res, state) => {
+  const { routeStops, providers, orders, members, spoilageLogs } = state;
   const validOrders = orders.filter(o => o.status !== "cancelled");
   const totalRevenue = validOrders.reduce((sum, order) => sum + (order.total || 0), 0);
   const totalCommission = validOrders.reduce((sum, o) => sum + (o.platformCommission ?? Math.round((o.total || 0) * 0.12)), 0);
@@ -1230,9 +1120,10 @@ app.get("/api/analytics", (req, res) => {
     expansionPhases,
     spoilageLogs
   });
-});
+}));
 
-app.get("/api/stats", (req, res) => {
+app.get("/api/stats", endpoint(["location","providers","orders","members","partners","athleteFeedback","routeRequests"], (req, res, state) => {
+  const { location, providers, orders, members, partners, athleteFeedback, routeRequests } = state;
   const today = new Date().toISOString().split("T")[0];
   const todayOrders = orders.filter(order => order.date === today);
   const validOrders = orders.filter(o => o.status !== "cancelled");
@@ -1243,6 +1134,7 @@ app.get("/api/stats", (req, res) => {
     ? Number((athleteFeedback.reduce((s, f) => s + Number(f.rating || 5), 0) / athleteFeedback.length).toFixed(1))
     : 0;
 
+  if (req.user?.role !== "admin") return res.json({ totalProviders: providers.length, avgFeedbackRating });
   res.json({
     totalOrders: orders.length,
     totalMembers: members.length,
@@ -1263,6 +1155,12 @@ app.get("/api/stats", (req, res) => {
     feedbackCount: athleteFeedback.length,
     routeRequestsCount: routeRequests.length
   });
+}));
+
+app.use("/api", (req, res) => res.status(404).json({ error: "Unknown endpoint" }));
+app.use((err, req, res, next) => {
+  const status = [400, 413, 415].includes(err.status) ? err.status : 500;
+  res.status(status).json({ error: status === 500 ? "Internal server error" : "Invalid request" });
 });
 
 // ── OPTIONAL STATIC FRONTEND SERVING (SINGLE-PORT DEMO DEPLOY) ────────────
@@ -1278,6 +1176,9 @@ if (fs.existsSync(path.join(frontendBuildDir, "index.html"))) {
 
 const PORT = Number(process.env.PORT) || 5000;
 if (require.main === module) {
+  const release = () => checkout.expire().catch(e => console.error("Reservation expiry failed", e.code || e.name));
+  release();
+  setInterval(release, 60000).unref();
   app.listen(PORT, () => console.log(`RefuelHub API running on http://localhost:${PORT}`));
 }
 

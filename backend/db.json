@@ -1,30 +1,5 @@
 {
-  "users": [
-    {
-      "id": "usr-crew-1",
-      "email": "crew@refuelhub.com",
-      "passwordHash": "crew123",
-      "name": "RefuelHub Truck Crew",
-      "role": "vendor",
-      "providerId": "prov-truck-1"
-    },
-    {
-      "id": "usr-runner-1",
-      "email": "runner@refuelhub.com",
-      "passwordHash": "runner123",
-      "name": "Arjun Mehta",
-      "role": "customer",
-      "phone": "9876543210"
-    },
-    {
-      "id": "usr-runner-2",
-      "email": "priya@refuelhub.com",
-      "passwordHash": "runner123",
-      "name": "Priya Sharma",
-      "role": "customer",
-      "phone": "9123456789"
-    }
-  ],
+  "users": [],
   "location": {
     "lat": 12.9757,
     "lng": 77.5929,

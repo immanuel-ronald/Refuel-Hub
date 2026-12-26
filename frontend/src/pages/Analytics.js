@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { API } from '../config';
+import { API, apiFetch as fetch } from '../config';
 
 export default function Analytics({ onNavigate }) {
   const [data, setData] = useState(null);

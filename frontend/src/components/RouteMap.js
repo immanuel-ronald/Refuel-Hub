@@ -1,3 +1,4 @@
+import { mapText } from '../config';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 export default function RouteMap({
@@ -88,7 +89,7 @@ export default function RouteMap({
             className: 'route-wp-icon',
             html: `<div style="background:#101827;color:#fff;border:2px solid #ff7a1a;border-radius:12px;padding:2px 8px;font-size:11px;font-weight:700;white-space:nowrap;">${idx === 0 ? 'START' : 'FINISH'}</div>`
           });
-          window.L.marker([w.lat, w.lng], { icon: wpIcon }).addTo(group).bindPopup(`<b>${w.name}</b>`);
+          window.L.marker([w.lat, w.lng], { icon: wpIcon }).addTo(group).bindPopup(`<b>${mapText(w.name)}</b>`);
         }
       });
     }
@@ -111,10 +112,10 @@ export default function RouteMap({
       const border = isSelected ? '#ffffff' : isMatched ? '#55d89a' : '#556980';
       const icon = window.L.divIcon({
         className: 'provider-pin-icon',
-        html: `<div style="background:${bg};color:${isSelected ? '#08111f' : '#fff'};border:2px solid ${border};border-radius:16px;padding:4px 9px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.45);">${p.type.includes('Truck') ? '🚚' : p.type.includes('Van') ? '🚐' : '📍'} ${p.name.split(' ')[0]}</div>`
+        html: `<div style="background:${bg};color:${isSelected ? '#08111f' : '#fff'};border:2px solid ${border};border-radius:16px;padding:4px 9px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.45);">${p.type.includes('Truck') ? '🚚' : p.type.includes('Van') ? '🚐' : '📍'} ${mapText(p.name.split(' ')[0])}</div>`
       });
       const marker = window.L.marker([p.lat, p.lng], { icon }).addTo(group);
-      marker.bindPopup(`<b>${p.name}</b><br/>${p.activeStopName}<br/>Status: ${p.status}`);
+      marker.bindPopup(`<b>${mapText(p.name)}</b><br/>${mapText(p.activeStopName)}<br/>Status: ${mapText(p.status)}`);
       marker.on('click', () => onSelectProvider && onSelectProvider(p));
       bounds.push([p.lat, p.lng]);
     });
@@ -209,7 +210,7 @@ export default function RouteMap({
               {waypoints.map((w, idx) => {
                 const pt = svgScene.project(w.lat, w.lng);
                 return (
-                  <g key={`${w.name}-${idx}`}>
+                  <g key={`${mapText(w.name)}-${idx}`}>
                     <circle cx={pt.x} cy={pt.y} r={idx === 0 || idx === waypoints.length - 1 ? 6 : 4} fill="#08111f" stroke="#ff7a1a" strokeWidth="2.5" />
                     {(idx === 0 || idx === waypoints.length - 1) && (
                       <text x={pt.x + 9} y={pt.y + 4} fill="#c9d6e4" fontSize="10" fontFamily="Space Mono, monospace">

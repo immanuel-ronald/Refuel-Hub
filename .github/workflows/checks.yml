@@ -1,0 +1,23 @@
+name: Refuel Hub checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix backend
+      - run: npm run test:backend
+      - run: docker compose up --build --wait --wait-timeout 90
+      - name: Check frontend and API through nginx
+        run: |
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:3000/ | grep -q 'id="root"'
+          curl -fsS http://127.0.0.1:3000/api/health | jq -e 'type == "object"'
+          curl -fsS http://127.0.0.1:3000/api/menu | jq -e 'length > 0'
+      - if: failure()
+        run: docker compose logs

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { API } from '../config';
+import { API, apiFetch as fetch } from '../config';
 
 const CATEGORIES = [
   'Meals & Bowls',

@@ -19,7 +19,7 @@ Refuel Hub connects:
 
 1. A customer chooses an active Refuel Hub pickup stop.
 2. The customer pre-orders from the nutrition menu.
-3. The payment and order are recorded by the API.
+3. The API prices the order and records it as unpaid for collection.
 4. Crew members update order and live-location status.
 5. Customers track their orders and active stop.
 
@@ -36,14 +36,14 @@ Refuel Hub connects:
 - Live route simulation and vehicle status controls
 - Crew chat
 - Operational analytics and an interactive unit-economics calculator
-- Payment flow simulator for demonstration environments
+- Server-priced orders with payment due at collection
 
 ## User Roles
 
 | Role | Capabilities |
 |---|---|
 | Customer | Browse menu, sign in/register, place pre-orders, view order history and live stop |
-| Vendor/Crew | Manage location, route stops, orders, members, partners, chat and analytics |
+| Vendor/Crew | Manage orders and provider status for the configured provider |
 | Administrator | Uses the crew console for operational administration |
 
 ## Technology Stack
@@ -93,7 +93,7 @@ refuelhub/
 
 ### Requirements
 
-- Node.js 22+
+- Node.js 22.13+
 - npm
 - Docker and Docker Compose (optional)
 
@@ -102,7 +102,7 @@ refuelhub/
 ```bash
 cd backend
 npm install
-cp .env.example .env
+cp .env.example .env.local
 npm start
 ```
 
@@ -119,34 +119,36 @@ npm start
 
 The frontend runs on `http://localhost:3000`.
 
-## Environment Configuration
+## Environment configuration
 
-### Backend
+Use the same site for React and /api. For local development, npm start in backend reads .env.local. The earlier backend/.env is ignored. Never copy secrets into the frontend. For the single-port demo set APP_ORIGIN=http://localhost:5000. For CRA use http://localhost:3000.
 
-| Variable | Purpose | Default |
-|---|---|---|
-| `PORT` | Express API port | `5000` |
-| `JWT_SECRET` | Reserved application secret | Replace in deployment |
-| `ADMIN_USERNAME` | Seed administrator username | `admin` |
-| `ADMIN_EMAIL` | Seed administrator email | `admin@refuelhub.local` |
-| `ADMIN_PASSWORD` | Seed administrator password | Set a strong value |
+| Variable | Purpose |
+|---|---|
+| NODE_ENV | Set production in the deployed process for HTTPS-only session cookies and startup checks |
+| APP_ORIGIN | Exact public HTTPS origin in production, including any nonstandard port, without trailing slash |
+| ADMIN_EMAIL, ADMIN_PASSWORD | One operator account, required in production |
+| VENDOR_EMAIL, VENDOR_PASSWORD, VENDOR_PROVIDER_ID | Optional single vendor, e.g. provider prov-truck-1 |
+| TRUST_PROXY | Set 1 only behind one isolated reverse proxy that overwrites X-Forwarded-For |
+| REFUELHUB_DB_FILE | SQLite path on persistent storage |
 
-No real credentials are required for local demo use.
+Use unique random staff passwords of 15–128 characters injected from a secret manager. Leave both credentials blank to disable a local staff role. Rotate by updating the environment and restarting. Never expose the API directly with proxy trust enabled.
 
-### Frontend
+### Accounts and upgrade
 
-| Variable | Purpose | Default |
-|---|---|---|
-| `REACT_APP_API_URL` | API base URL | `/api` |
-| `PORT` | CRA development port | `3000` |
+Back up existing databases securely before starting this version. First startup disables legacy accounts and removes their plaintext credential fields. Anyone using the old demo must register again. Historical orders remain staff-only. Never associate old accounts or orders by display name. Backups and old database pages can retain sensitive data. Start with clean storage for a real deployment and rotate previously used passwords.
+
+Public signup creates customers only. Customer sessions use an eight-hour HttpOnly, SameSite=Strict cookie. Sessions and rate limits are in memory and reset on restart. Run one process. API writes require a matching Origin or, for non-browser clients without Origin, X-Refuel-Request set to 1. Send JSON bodies. The orders endpoint accepts providerId, items (an array of objects with numeric id and positive integer quantity), fulfillmentMode (hub_pickup or route_handoff) and optional expectedTotal. A stale price returns 409. Online payment and subscription activation endpoints are disabled.
 
 ## Docker
+
+Compose explicitly runs in development mode. Supply optional staff variables through the shell or root .env. Use this setup for private demos with synthetic data only. See the [launch checklist](LAUNCH.md) before considering public access.
 
 ```bash
 docker compose up --build
 ```
 
-The frontend is available on port `3000`; the API is available on port `5000`.
+Open http://127.0.0.1:3000. Nginx forwards /api to the internal backend. Compose publishes only the loopback frontend port. Local .env files and SQLite databases are excluded from image builds.
 The frontend waits for the API health check before starting, and SQLite data is stored in the `refuelhub-data` volume.
 
 ### Single-port demo
@@ -172,8 +174,9 @@ This builds the frontend and serves it with the API at `http://localhost:5000`. 
 | GET | `/api/routes/match` | Match providers to a saved or custom athlete route |
 | GET/POST | `/api/orders` | Read/create orders |
 | PATCH/DELETE | `/api/orders/:id` | Update/delete an order |
-| POST | `/api/payments/create-order` | Create a demonstration payment order |
-| POST | `/api/payments/verify` | Verify a demonstration payment |
+| GET | /api/auth/session | Current session |
+| POST | /api/auth/logout | Revoke session |
+| GET | /api/members/me | Customer membership by account ID |
 | GET/POST/PATCH/DELETE | `/api/members` | Member operations |
 | GET/POST/PATCH/DELETE | `/api/partners` | Partner operations |
 | GET | `/api/menu` | Nutrition menu |
@@ -181,20 +184,9 @@ This builds the frontend and serves it with the API at `http://localhost:5000`. 
 | GET/POST | `/api/feedback` | Read/submit athlete feedback |
 | POST | `/api/route-requests` | Request a community route stop |
 | GET | `/api/business-model` | Commission, delivery and subscription totals |
-| GET/POST | `/api/chat` | Crew/customer chat |
+| GET/POST | `/api/chat` | Administrator chat |
 | GET | `/api/analytics` | Analytics and spoilage data |
 | GET | `/api/stats` | Dashboard summary |
-
-## Demo Accounts
-
-For local demonstration:
-
-| Role | Email | Password |
-|---|---|---|
-| Crew | `crew@refuelhub.com` | `crew123` |
-| Runner | `runner@refuelhub.com` | `runner123` |
-
-Change or remove demo credentials before a public deployment.
 
 ## Screenshots
 
@@ -214,15 +206,14 @@ The backend tests use a temporary SQLite database and do not modify the demo dat
 - Orders and operational data persist in `backend/data/refuelhub.db`.
 - Included athlete feedback and operating records are seeded demo data. They are illustrative, not evidence of real-world athlete validation; use consented pilot submissions before making validation claims.
 - Revenue, cost, and expansion figures are planning scenarios, not audited results or a committed forecast.
-- The payment UI is explicitly a simulation and does not process real Razorpay transactions.
+- Orders remain unpaid. Collection reconciliation and gateway integration are outstanding.
 - Live GPS route movement is simulated within the application. No external telemetry provider is required.
-- Replace demo authentication and the payment simulation with production services before accepting real customers or payments.
+- Complete the launch checklist before inviting customers.
 
 ## Future Scope
 
-- Replace demo authentication with a secure identity provider and password hashing
+- Add verified account recovery, staff MFA and individually provisioned operator accounts
 - Integrate a live payment gateway and signature verification
-- Add authenticated role-based API authorization
 - Integrate real GPS and weather providers
-- Add automated tests and CI
+- Expand CI coverage with browser checkout and access control tests
 - Deploy with TLS and managed persistence
