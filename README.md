@@ -1,5 +1,9 @@
 # Refuel Hub
 
+See [Field operations](PHASE3.md) for GPS, pickup QR codes, notifications and vendor review.
+
+See [PostgreSQL and Razorpay setup](PHASE2.md) for migrations, checkout, reconciliation, refunds and recovery.
+
 Refuel Hub is a full-stack mobile sports nutrition platform for coordinating a moving refuel truck, customer pre-orders, athlete memberships, run-club partners and crew operations across Bengaluru fitness hubs.
 
 ## Problem
@@ -19,7 +23,7 @@ Refuel Hub connects:
 
 1. A customer chooses an active Refuel Hub pickup stop.
 2. The customer pre-orders from the nutrition menu.
-3. The API prices the order and records it as unpaid for collection.
+3. The API prices the order and reserves inventory for Razorpay or collection.
 4. Crew members update order and live-location status.
 5. Customers track their orders and active stop.
 
@@ -27,16 +31,18 @@ Refuel Hub connects:
 
 - Landing page and responsive customer/vendor entry points
 - Customer and crew authentication
-- Persistent SQLite-backed API data
+- PostgreSQL with Prisma and a local SQLite fallback
 - Nutrition menu with categories and ratings
 - Pickup order creation and status management
 - Customer order history and live stop view
 - Calendar-based crew order management
 - Members, streaks and run-club partner management
-- Live route simulation and vehicle status controls
+- Opt-in live GPS, scheduled stops and vehicle availability controls
+- Single-use QR pickup verification and manual code fallback
+- Customer inbox, optional Web Push and administrator-reviewed vendor applications
 - Crew chat
 - Operational analytics and an interactive unit-economics calculator
-- Server-priced orders with payment due at collection
+- Server-priced checkout with optional Razorpay, collection and refund tracking
 
 ## User Roles
 
@@ -51,7 +57,7 @@ Refuel Hub connects:
 - React 18 and Create React App
 - Express.js
 - Node.js 22
-- SQLite through `node:sqlite`
+- PostgreSQL 17 and Prisma, with SQLite for development
 - Docker and Docker Compose
 - nginx for production frontend serving
 
@@ -62,7 +68,7 @@ Browser / React SPA
         |
         | /api requests
         v
-Nginx reverse proxy (production) --> Express API --> SQLite database
+Nginx reverse proxy (production) --> Express API --> PostgreSQL / local SQLite
                                   |
                                   --> Seed data in db.json
 ```
@@ -128,7 +134,7 @@ Use the same site for React and /api. For local development, npm start in backen
 | NODE_ENV | Set production in the deployed process for HTTPS-only session cookies and startup checks |
 | APP_ORIGIN | Exact public HTTPS origin in production, including any nonstandard port, without trailing slash |
 | ADMIN_EMAIL, ADMIN_PASSWORD | One operator account, required in production |
-| VENDOR_EMAIL, VENDOR_PASSWORD, VENDOR_PROVIDER_ID | Optional single vendor, e.g. provider prov-truck-1 |
+| VENDOR_EMAIL, VENDOR_PASSWORD, VENDOR_PROVIDER_ID | Optional bootstrap vendor, e.g. provider prov-truck-1 |
 | TRUST_PROXY | Set 1 only behind one isolated reverse proxy that overwrites X-Forwarded-For |
 | REFUELHUB_DB_FILE | SQLite path on persistent storage |
 
@@ -138,7 +144,7 @@ Use unique random staff passwords of 15–128 characters injected from a secret 
 
 Back up existing databases securely before starting this version. First startup disables legacy accounts and removes their plaintext credential fields. Anyone using the old demo must register again. Historical orders remain staff-only. Never associate old accounts or orders by display name. Backups and old database pages can retain sensitive data. Start with clean storage for a real deployment and rotate previously used passwords.
 
-Public signup creates customers only. Customer sessions use an eight-hour HttpOnly, SameSite=Strict cookie. Sessions and rate limits are in memory and reset on restart. Run one process. API writes require a matching Origin or, for non-browser clients without Origin, X-Refuel-Request set to 1. Send JSON bodies. The orders endpoint accepts providerId, items (an array of objects with numeric id and positive integer quantity), fulfillmentMode (hub_pickup or route_handoff) and optional expectedTotal. A stale price returns 409. Online payment and subscription activation endpoints are disabled.
+Public signup creates customers only. Customer sessions use an eight-hour HttpOnly, SameSite=Strict cookie. Sessions and rate limits are in memory and reset on restart. Run one process. API writes require a matching Origin or, for non-browser clients without Origin, X-Refuel-Request set to 1. Send JSON bodies. The orders endpoint accepts providerId, items (an array of objects with numeric id and positive integer quantity), fulfillmentMode (hub_pickup or route_handoff) and optional expectedTotal. A stale price returns 409. Every order requires an Idempotency-Key header. Online checkout requires server-side Razorpay configuration. Subscription activation remains disabled.
 
 ## Docker
 
@@ -169,11 +175,16 @@ This builds the frontend and serves it with the API at `http://localhost:5000`. 
 | POST | `/api/auth/register` | Register a customer |
 | POST | `/api/auth/login` | Log in |
 | GET/PATCH | `/api/location` | Read/update live location |
-| POST | `/api/location/simulate` | Move to the next route stop |
+| POST | /api/gps | Share or stop a provider position |
+| POST | /api/orders/:id/pickup-code | Issue a short-lived customer code |
+| POST | /api/orders/:id/pickup | Verify handoff and complete a paid order |
+| GET/POST | /api/vendor-application | Apply or check status |
+| GET | /api/vendor-applications | Administrator review queue |
+| GET | /api/notifications | Customer order updates |
 | GET | `/api/providers/nearby` | Find providers around a latitude/longitude and radius |
 | GET | `/api/routes/match` | Match providers to a saved or custom athlete route |
 | GET/POST | `/api/orders` | Read/create orders |
-| PATCH/DELETE | `/api/orders/:id` | Update/delete an order |
+| PATCH | `/api/orders/:id` | Advance or cancel an order |
 | GET | /api/auth/session | Current session |
 | POST | /api/auth/logout | Revoke session |
 | GET | /api/members/me | Customer membership by account ID |
@@ -206,14 +217,14 @@ The backend tests use a temporary SQLite database and do not modify the demo dat
 - Orders and operational data persist in `backend/data/refuelhub.db`.
 - Included athlete feedback and operating records are seeded demo data. They are illustrative, not evidence of real-world athlete validation; use consented pilot submissions before making validation claims.
 - Revenue, cost, and expansion figures are planning scenarios, not audited results or a committed forecast.
-- Orders remain unpaid. Collection reconciliation and gateway integration are outstanding.
-- Live GPS route movement is simulated within the application. No external telemetry provider is required.
+- Payment records support manual collection and Razorpay capture. Reconcile against provider settlements before launch.
+- GPS uses the sharing device while the crew page is open. Scheduled stops appear when no recent fix is available.
 - Complete the launch checklist before inviting customers.
 
 ## Future Scope
 
 - Add verified account recovery, staff MFA and individually provisioned operator accounts
-- Integrate a live payment gateway and signature verification
-- Integrate real GPS and weather providers
+- Verify Razorpay test-mode checkout on staging before enabling live processing
+- Connect weather and cold-chain sensors
 - Expand CI coverage with browser checkout and access control tests
 - Deploy with TLS and managed persistence

@@ -9,6 +9,9 @@ const password = crypto.randomUUID(), secret = crypto.randomUUID(), webhook = cr
 Object.assign(process.env,{REFUELHUB_DB_FILE:dir + "/test.db",NODE_ENV:"test",APP_ORIGIN:"http://localhost:3000",
   ADMIN_EMAIL:"admin@example.test",ADMIN_PASSWORD:password,VENDOR_EMAIL:"",VENDOR_PASSWORD:"",
   RAZORPAY_KEY_ID:"rzp_test_fixture",RAZORPAY_KEY_SECRET:secret,RAZORPAY_WEBHOOK_SECRET:webhook});
+const webPush = require("web-push");
+const vapid = webPush.generateVAPIDKeys();
+Object.assign(process.env, { VAPID_CONTACT:"mailto:test@example.test", VAPID_PUBLIC_KEY:vapid.publicKey, VAPID_PRIVATE_KEY:vapid.privateKey });
 const { app } = require("../server");
 const store = require("../store");
 const realFetch = global.fetch;
@@ -36,6 +39,7 @@ test.before(async () => {
   customer=register.headers.get("set-cookie").split(";")[0];
   global.fetch=async (url,options) => {
     assert.ok(url.startsWith("https://api.razorpay.com/v1/"));
+    if (url.endsWith("/order_late/payments")) return Response.json({items:[{...payment(),id:"pay_late",order_id:"order_late"}]});
     if (url.endsWith("/orders")) return Response.json({id:"order_fixture",...JSON.parse(options.body)});
     if (url.endsWith("/refund")) {
       assert.ok(options.headers["X-Refund-Idempotency"]);
@@ -91,16 +95,84 @@ test("gateway verifies capture, webhook replay and full refund",async () => {
 });
 test("expired reservations release once, cash completion requires collection",async () => {
   const pending=await (await request("orders",{...cart,online:true})).json();
-  await store.run(["orders"],true,({orders})=>{orders.find(o=>o.id===pending.id).expiresAt=1;});
+  await store.run(["orders"],true,({orders})=>{Object.assign(orders.find(o=>o.id===pending.id),{gatewayOrder:"order_late",expiresAt:Date.now()-1000});});
   await require("../checkout").expire();
   await require("../checkout").expire();
   assert.equal(await stock(),1);
+  await require("../checkout").reconcile();
+  const late=await store.run(["orders"],false,s=>s.orders.find(o=>o.id===pending.id));
+  assert.equal(late.paymentStatus,"refund_due");
+  assert.equal(late.status,"cancelled");
   const o=await (await request("orders",cart)).json();
   const path="orders/"+o.id;
   const advance=status=>request(path,{status},admin,undefined,"PATCH");
   for (const next of ["preparing","ready"]) assert.equal((await advance(next)).status,200);
   assert.equal((await advance("completed")).status,409);
   assert.equal((await request(path+"/collect",{},admin)).status,200);
-  assert.equal((await advance("completed")).status,200);
+  assert.equal((await advance("completed")).status,409);
+  const expired=await (await request(path+"/pickup-code",{})).json();
+  await store.run(["orders"],true,s=>{s.orders.find(row=>row.id===o.id).pickup.expires=1;});
+  assert.equal((await request(path+"/pickup",{code:expired.code},admin)).status,400);
+  const ticket=await (await request(path+"/pickup-code",{})).json();
+  assert.match(ticket.code,/^[A-F0-9]{12}$/);
+  assert.equal((await request(path+"/pickup",{code:ticket.code})).status,403);
+  assert.equal((await request(path+"/pickup",{code:"000"},admin)).status,400);
+  const scans=await Promise.all([1,2].map(()=>request(path+"/pickup",{code:ticket.code},admin)));
+  assert.deepEqual(scans.map(r=>r.status).sort(),[200,409]);
+  const inbox=await (await request("notifications",undefined,customer,undefined,"GET")).json();
+  assert.ok(inbox.alerts.some(n=>n.orderId===o.id && n.message==="Order collected"));
+  assert.equal((await request("notifications/read",{through:inbox.alerts[0].at})).status,200);
+  const updated=await (await request("notifications",undefined,customer,undefined,"GET")).json();
+  assert.ok(updated.alerts.every(n=>n.read));
   assert.equal((await advance("cancelled")).status,409);
+});
+
+test("device alerts reject unrelated hosts, dispatch once and unsubscribe",async t=>{
+  const sent=[];
+  t.mock.method(webPush,"sendNotification",async (device,message)=>sent.push(JSON.parse(message)));
+  const device={endpoint:"https://fcm.googleapis.com/fcm/send/fixture",p256dh:vapid.publicKey,auth:crypto.randomBytes(16).toString("base64url")};
+  assert.equal((await request("notifications/subscribe",{...device,endpoint:"https://example.test/send"})).status,400);
+  assert.equal((await request("notifications/subscribe",device)).status,200);
+  await request("menu/1",{stockCount:2},admin,undefined,"PATCH");
+  const order=await (await request("orders",cart)).json();
+  await require("../operations").deliver();
+  await require("../operations").deliver();
+  assert.deepEqual(sent.map(n=>n.message),["Order received"]);
+  assert.equal((await request("notifications/unsubscribe",{endpoint:device.endpoint})).status,200);
+  await request("orders/"+order.id+"/cancel",{});
+  await require("../operations").deliver();
+  assert.equal(sent.length,1);
+});
+
+test("application review, scoped GPS and immediate vendor revocation", async t => {
+  const read=async (path,cookie=customer)=>(await request(path,undefined,cookie,undefined,"GET")).json();
+  const stop=(await read("routes")).stops[0];
+  const body={business:"New Kitchen",phone:"9876543210",registration:"TEST-01",stopId:stop.id};
+  const application=await (await request("vendor-application",body)).json();
+  assert.equal(application.status,"pending");
+  assert.equal((await request("vendor-application",body)).status,409);
+  assert.equal((await request("auth/vendor-session",{})).status,403);
+  const review="vendor-applications/"+application.id;
+  assert.equal((await request(review,{decision:"approved"})).status,403);
+  const decision=await (await request(review,{decision:"approved"},admin)).json();
+  assert.equal(decision.status,"approved");
+  assert.equal((await request(review,{decision:"approved"},admin)).status,409);
+  const vendor=(await request("auth/vendor-session",{})).headers.get("set-cookie").split(";")[0];
+  const providerId=decision.providerId;
+  const point={providerId,lat:12.956,lng:77.615,timestamp:Date.now(),accuracy:10};
+  assert.equal((await request("gps",point,vendor)).status,409);
+  assert.equal((await request("providers/"+providerId,{isAvailable:true,status:"Serving"},vendor,undefined,"PATCH")).status,200);
+  assert.equal((await request("gps",{...point,providerId:"prov-truck-1"},vendor)).status,403);
+  assert.equal((await request("gps",{...point,lat:91},vendor)).status,400);
+  assert.equal((await request("gps",point,vendor)).status,200);
+  const locate=async ()=>(await read("location",vendor)).providers.find(p=>p.id===providerId);
+  assert.equal((await locate()).lat,point.lat);
+  const now=Date.now();
+  const clock=t.mock.method(Date,"now",()=>now+91000);
+  try { assert.equal((await locate()).gpsAt,undefined); } finally {clock.mock.restore();}
+  assert.equal((await request("gps",{...point,timestamp:Date.now()},vendor)).status,200);
+  assert.equal((await request("gps",{providerId,stop:true},vendor)).status,200);
+  assert.equal((await locate()).gpsAt,undefined);
+  assert.equal((await request(review,{decision:"revoked",reason:"Test"},admin)).status,200);
+  assert.equal((await request("gps",point,vendor)).status,401);
 });

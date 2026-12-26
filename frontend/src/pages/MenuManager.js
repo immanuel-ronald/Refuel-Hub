@@ -105,6 +105,18 @@ export default function MenuManager() {
               <tr key={item.id}>
                 <td>
                   <div style={{ fontWeight: 600 }}>{item.icon || '🥤'} {item.name}</div>
+                  <details className="ops-assign">
+                    <summary>Providers ({item.providerIds?.length || 0})</summary>
+                    {providers.map(provider => (
+                      <label key={provider.id}>
+                        <input type="checkbox" checked={item.providerIds?.includes(provider.id) || false}
+                          onChange={e => updateItem(item.id, {providerIds:e.target.checked
+                            ? [...(item.providerIds || []),provider.id]
+                            : item.providerIds.filter(id => id !== provider.id)})} />
+                        {provider.name}
+                      </label>
+                    ))}
+                  </details>
                   <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>{(item.dietaryTags || []).join(' · ')}</div>
                 </td>
                 <td>

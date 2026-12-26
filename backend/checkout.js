@@ -15,7 +15,7 @@ function endpoint(fn) {
   };
 }
 function present(order) {
-  const { requestKey,fingerprint,history,lines,gatewayOrder,gatewayPayment,eventIds,refundId,...result } = order;
+  const { pickup,notices,requestKey,fingerprint,history,lines,gatewayOrder,gatewayPayment,eventIds,refundId,lastChecked,...result } = order;
   return result;
 }
 function attempt(req, orders) {
@@ -30,6 +30,15 @@ function attempt(req, orders) {
   return { requestKey, fingerprint, online };
 }
 function record(o, kind, actor) {
+  const labels = {
+    reserved:"Order received", preparing:"Preparation started", ready:"Ready for pickup",
+    completed:"Order collected", cancelled:"Order cancelled", captured:"Payment received",
+    collected:"Payment recorded", refunded:"Refund processed", refund_pending:"Refund processing",
+    refund_failed:"Refund needs attention"
+  };
+  if (o.userId && labels[kind]) {
+    (o.notices ||= []).push({id:crypto.randomUUID(), message:labels[kind], at:Date.now()});
+  }
   (o.history ||= []).push({id:crypto.randomUUID(),kind,actor,createdAt:new Date().toISOString()});
 }
 function reserve(o, user) {
@@ -168,6 +177,32 @@ function installWebhook(app) {
     });
   }));
 }
+// Recover if both the browser callback and a webhook are lost. The remote
+// read happens outside the transaction. Recheck state under the writer lock.
+let running = false;
+async function reconcile() {
+  if (!enabled || running) return;
+  running = true;
+  try {
+    const pending = await store.run(["orders"],false,({orders}) => orders.filter(o =>
+      o.gatewayOrder && !o.gatewayPayment && o.expiresAt > Date.now() - 24 * 3600000 &&
+      (o.lastChecked || 0) < Date.now() - 240000
+    ).sort((a,b) => (a.lastChecked || 0) - (b.lastChecked || 0)).slice(0,10));
+    for (const row of pending) {
+      try {
+        const response = await gateway("orders/" + row.gatewayOrder + "/payments");
+        const payment = response.items.find(p => p.status === "captured");
+        await store.run(["orders","menuItems"],true,({orders,menuItems}) => {
+          const o = orders.find(item => item.id === row.id);
+          if (!o || o.gatewayPayment) return;
+          if (payment) capture(o,payment,menuItems);
+          o.lastChecked = Date.now();
+        });
+      } catch { console.error("Payment reconciliation failed for",row.id); }
+    }
+  } finally { running = false; }
+}
+
 async function expire() {
   return store.run(["orders","menuItems"],true,({orders,menuItems}) => {
     for (const o of orders) if (o.online && o.status === "pending" && o.paymentStatus === "unpaid" &&
@@ -175,6 +210,26 @@ async function expire() {
   });
 }
 function install(app) {
+  app.post("/api/orders/:id/pickup-code", endpoint(req => {
+    if (req.user.role !== "customer") fail(403,"Only the customer can request a code");
+    return store.run(["orders"],true,({orders}) => {
+      const o = owned(orders,req);
+      if (o.status !== "ready") fail(409,"Order is not ready");
+      const code = crypto.randomBytes(6).toString("hex").toUpperCase();
+      o.pickup = {digest:crypto.createHash("sha256").update(code).digest("hex"), expires:Date.now()+300000};
+      return {code,expires:o.pickup.expires};
+    });
+  }));
+  app.post("/api/orders/:id/pickup", endpoint(req => change(req,o => {
+    if (o.status !== "ready" || o.paymentStatus !== "paid") fail(409,"Order must be ready and paid");
+    const code = typeof req.body.code === "string" ? req.body.code.toUpperCase().trim() : "";
+    if (!o.pickup || o.pickup.expires <= Date.now() || !/^[A-F0-9]{12}$/.test(code) ||
+        !crypto.timingSafeEqual(Buffer.from(o.pickup.digest,"hex"),crypto.createHash("sha256").update(code).digest()))
+      fail(400,"Invalid or expired pickup code");
+    delete o.pickup;
+    o.status = "completed";
+    record(o,"completed",req.user.id);
+  })));
   app.post("/api/orders/:id/checkout",endpoint(checkout));
   app.post("/api/orders/:id/verify",endpoint(verify));
   app.post("/api/orders/:id/refund",endpoint(refund));
@@ -193,6 +248,7 @@ function install(app) {
     if (Object.keys(req.body).length !== 1 || !["pending","preparing","ready","completed","cancelled"].includes(status))
       fail(400,"Invalid update");
     if (status === o.status) return;
+    if (status === "completed" && o.userId) fail(409,"Verify the customer's pickup code");
     if (status === "cancelled") return cancel(o,menu,req.user.id);
     if ({pending:"preparing",preparing:"ready",ready:"completed"}[o.status] !== status ||
         ((o.online || status === "completed") && o.paymentStatus !== "paid")) fail(409,"Check payment and order sequence");
@@ -201,4 +257,4 @@ function install(app) {
   })));
   app.delete("/api/orders/:id",(req,res) => res.status(405).json({error:"Cancel instead of deleting transaction records"}));
 }
-module.exports = {attempt,reserve,present,installWebhook,install,expire,enabled};
+module.exports = {attempt,reserve,present,installWebhook,install,expire,reconcile,enabled};

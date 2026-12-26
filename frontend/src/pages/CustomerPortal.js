@@ -1,3 +1,5 @@
+import { Fleet, PickupPass, call } from '../components/Operations';
+import { Inbox, VendorApplication } from '../components/Community';
 import { attemptKey, orderAction, payOnline } from "../checkout";
 import React, { useRef, useCallback, useEffect, useMemo, useState } from 'react';
 import RouteMap from '../components/RouteMap';
@@ -23,14 +25,13 @@ const HUB_PRESETS = [
 ];
 
 export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth, onLogout }) {
-  const [activeTab, setActiveTab] = useState('discover');
+  const [activeTab, setActiveTab] = useState(new URLSearchParams(window.location.search).get('tab') === 'orders' ? 'orders' : 'discover');
   const [discoveryMode, setDiscoveryMode] = useState('route'); // 'route' | 'nearby'
 
   // Core data
   const [menu, setMenu] = useState([]);
   const [stops, setStops] = useState([]);
   const [routes, setRoutes] = useState([]);
-  const [location, setLocation] = useState(null);
   const [orders, setOrders] = useState([]);
   const [memberInfo, setMemberInfo] = useState(null);
   const [businessModel, setBusinessModel] = useState(null);
@@ -93,7 +94,6 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
   const loadCoreData = useCallback(() => {
     fetch(`${API}/menu`).then(r => r.json()).then(setMenu).catch(() => {});
     fetch(`${API}/location`).then(r => r.json()).then(data => {
-      setLocation(data.location);
       setStops(data.routes || []);
     }).catch(() => {});
     fetch(`${API}/routes`).then(r => r.json()).then(data => {
@@ -119,6 +119,15 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
       setFbForm(f => ({ ...f, athleteName: currentUser.name }));
     }
   }, [currentUser]);
+
+  useEffect(() => {
+    if (currentUser?.role !== 'customer' || activeTab !== 'orders') return;
+    let active = true;
+    const refresh = () => call('/orders').then(rows => { if (active) setOrders(rows); }).catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 10000);
+    return () => { active=false; clearInterval(timer); };
+  }, [currentUser, activeTab]);
 
   const runNearbyDiscovery = useCallback(async () => {
     const qs = new URLSearchParams({
@@ -164,6 +173,17 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
   useEffect(() => {
     runRouteMatching();
   }, [runRouteMatching]);
+
+  useEffect(() => {
+    if (activeTab !== 'discover') return;
+    const timer = setInterval(() => {
+      if (!document.hidden) {
+        runNearbyDiscovery().catch(() => {});
+        runRouteMatching().catch(() => {});
+      }
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [activeTab, runNearbyDiscovery, runRouteMatching]);
 
   const useBrowserGps = () => {
     if (!navigator.geolocation) {
@@ -377,14 +397,15 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
         <div className="customer-app-actions">
           {currentUser ? (
             <>
+              {currentUser.role === 'customer' && <Inbox openOrders={() => setActiveTab('orders')} />}
               <span className="badge badge-green">{currentUser.name.split(' ')[0]}</span>
               <button className="btn btn-ghost btn-sm" onClick={onLogout}>Sign out</button>
             </>
           ) : (
             <button className="btn btn-primary btn-sm" onClick={onOpenAuth}>Sign in</button>
           )}
-          <button className="btn btn-ghost btn-sm athlete-vendor-link" onClick={onBack} aria-label="Open Vendor Console">
-            <span className="athlete-action-label">Vendor Console</span><span aria-hidden="true">→</span>
+          <button className="btn btn-ghost btn-sm athlete-vendor-link" onClick={() => currentUser?.role === "customer" ? setActiveTab("pass") : onBack()} aria-label="Vendor access">
+            <span className="athlete-action-label">{currentUser?.role === "customer" ? "Vendor access" : "Vendor console"}</span><span aria-hidden="true">→</span>
           </button>
         </div>
       </header>
@@ -954,6 +975,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                         {o.status === 'pending' &&
                           <button className="btn btn-ghost btn-sm" disabled={placing} onClick={() => manageOrder(o.id, 'cancel')}>Cancel order</button>}
                       </div>
+                      {o.status === 'ready' && <PickupPass order={o} />}
                       <div style={{ fontWeight: 600, marginBottom: 4 }}>{(o.items || []).join(', ')}</div>
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginBottom: 8 }}>
                         {o.providerName || 'RefuelHub Truck'} · {o.fulfillmentMode === 'route_handoff' ? 'Route Handoff' : 'Hub Pickup'} at <strong>{o.pickupStop}</strong> ({o.pickupTime})
@@ -981,36 +1003,13 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
               )}
             </div>
 
-            <div className="section-card">
-              <div className="section-card-header">
-                <div className="section-card-title">LIVE FLEET & COLD-CHAIN TRACKER</div>
-                <span className="badge badge-green">{location?.status || 'Serving'}</span>
-              </div>
-              <div style={{ marginBottom: 14, padding: 14, borderRadius: 'var(--radius-sm)', background: 'var(--surface2)', border: '1px solid var(--orange)' }}>
-                <div style={{ fontSize: '0.72rem', color: 'var(--orange)', fontFamily: 'Space Mono, monospace' }}>PRIMARY TRUCK TELEMETRY</div>
-                <div style={{ fontWeight: 700, fontSize: '1.05rem', margin: '4px 0' }}>{location?.activeStopName}</div>
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>
-                  {location?.weatherCondition} · Cold Chain: <strong style={{ color: 'var(--green)' }}>{location?.coldChainTemp}</strong>
-                </div>
-              </div>
-              <div style={{ display: 'grid', gap: 10 }}>
-                {allProviders.map(p => (
-                  <div key={p.id} style={{ padding: 12, background: 'var(--surface2)', borderRadius: 'var(--radius-sm)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{p.name}</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>{p.activeStopName} · {p.operatingHours}</div>
-                    </div>
-                    <span className={`badge ${p.isAvailable ? 'badge-green' : 'badge-red'}`}>
-                      {p.status}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <Fleet orders={orders} />
           </div>
         )}
 
         {/* TAB 5: REFUELPASS SUBSCRIPTIONS & ATHLETE VALIDATION FEEDBACK */}
+        {activeTab === 'pass' && currentUser?.role === 'customer' && <VendorApplication stops={stops} />}
+        {activeTab === 'pass' && !currentUser && <button className="btn btn-primary" onClick={onOpenAuth}>Sign in to apply as a vendor</button>}
         {activeTab === 'pass' && (
           <div className="athlete-split-grid">
             <div>

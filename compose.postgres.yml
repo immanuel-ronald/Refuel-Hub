@@ -1,0 +1,26 @@
+# Optional local PostgreSQL stack. Run the initialization steps in PHASE2.md first.
+services:
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: refuel
+      POSTGRES_DB: refuel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a URL-safe local database password}
+    volumes:
+      - refuelhub-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U refuel -d refuel"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  backend:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://refuel:${POSTGRES_PASSWORD}@postgres:5432/refuel
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+volumes:
+  refuelhub-postgres:

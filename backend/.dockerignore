@@ -13,3 +13,4 @@
 !initialize.js
 !prisma/
 !prisma/**
+!operations.js

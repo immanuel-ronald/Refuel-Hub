@@ -85,6 +85,17 @@ function installSecurity(app, store) {
     req.token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(cookie + "="))?.slice(cookie.length + 1);
     const session = sessions.get(req.token);
     if (session?.expires > Date.now()) req.user = session.user;
+    if (req.user?.role === "vendor" && req.user.id !== "staff-vendor") {
+      const user = req.user;
+      return store.findAccount(user.email).then(account => {
+        if (!account || account.disabled || account.id !== user.id || account.application?.status !== "approved" ||
+            account.application.providerId !== user.providerId) {
+          sessions.delete(req.token);
+          return res.status(401).json({error:"Vendor access ended"});
+        }
+        next();
+      }).catch(next);
+    }
     next();
   }, express.json({ limit: "32kb", inflate: false }), (req, res, next) => {
     const body = req.body || {};
@@ -149,6 +160,15 @@ function installSecurity(app, store) {
   app.post("/api/auth/register", authenticate(true));
   app.post("/api/auth/login", authenticate(false));
   app.get("/api/auth/session", (req, res) => res.json({ user: req.user ? safe(req.user) : null }));
+  app.post("/api/auth/vendor-session", async (req,res,next) => {
+    if (req.user?.role !== "customer") return res.status(403).json({error:"Customer sign-in required"});
+    try {
+      const account = await store.findAccount(req.user.email);
+      if (account?.application?.status !== "approved" || account.disabled || account.id !== req.user.id)
+        return res.status(403).json({error:"Vendor approval required"});
+      issue(req,res,{...safe(account), role:"vendor",providerId:account.application.providerId},200);
+    } catch (error) { next(error); }
+  });
   app.post("/api/auth/logout", (req, res) => {
     sessions.delete(req.token);
     res.clearCookie(cookie, flags).sendStatus(204);
@@ -162,8 +182,11 @@ function installSecurity(app, store) {
     if (!req.user) return res.status(401).json({ error: "Sign in required" });
     const { role, providerId } = req.user;
     if (role === "admin") return next();
+    if (role === "vendor" && req.method === "POST" && (path === "/gps" || /^\/orders\/[^/]+\/pickup$/.test(path))) return next();
+    if (role === "customer" && ((read && ["/vendor-application","/notifications"].includes(path)) ||
+        (req.method === "POST" && ["/vendor-application","/notifications/read","/notifications/subscribe","/notifications/unsubscribe"].includes(path)))) return next();
     if (req.method === "POST" && role === "customer" &&
-        /^\/orders\/[^/]+\/(cancel|checkout|verify)$/.test(path)) return next();
+        /^\/orders\/[^/]+\/(cancel|checkout|verify|pickup-code)$/.test(path)) return next();
     if (req.method === "POST" && role === "vendor" &&
         /^\/orders\/[^/]+\/collect$/.test(path)) return next();
     if (role === "customer" && ((read && ["/orders", "/members/me"].includes(path)) ||

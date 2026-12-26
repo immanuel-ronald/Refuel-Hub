@@ -5,6 +5,7 @@ const fs = require("fs");
 const { v4: uuidv4 } = require("uuid");
 const store = require("./store");
 const checkout = require("./checkout");
+const operations = require("./operations");
 
 const app = express();
 
@@ -33,6 +34,7 @@ const SUBSCRIPTION_PLANS = {
 checkout.installWebhook(app);
 installSecurity(app, store);
 checkout.install(app);
+operations.install(app);
 
 // Run synchronous domain handlers against a private transaction snapshot.
 // Return a response only after the database has committed successfully.
@@ -47,12 +49,23 @@ function endpoint(keys, handler) {
           sendStatus(code) { this.status(code).json({error:"Invalid request"}); },
           json(body) { this.body = body; }
         };
+        if (state.providers && (!write || req.path === "/api/routes/match")) {
+          state.providers = state.providers.map(operations.position);
+          const truck = state.providers.find(p => p.id === "prov-truck-1");
+          if (state.location && truck?.gpsAt) Object.assign(state.location, {
+            lat:truck.lat, lng:truck.lng, gpsAt:truck.gpsAt, accuracy:truck.accuracy
+          });
+        }
         handler(req, reply, state);
         return {code:reply.code, body:reply.body, rejected:reply.code >= 400};
       });
       res.status(result.code).json(result.body);
     } catch (error) { next(error); }
   };
+}
+
+function isRevenue(order) {
+  return order.paymentStatus === "paid" && order.status !== "cancelled";
 }
 
 function fields(body, keys) {
@@ -220,38 +233,6 @@ app.patch("/api/location", endpoint(["location","routeStops","providers"], (req,
   }
   Object.assign(state, { location, routeStops });
   res.json({ success: true, location, providers });
-}));
-
-app.post("/api/location/simulate", endpoint(["location","routeStops","providers"], (req, res, state) => {
-  let { location, routeStops, providers } = state;
-  const currentIndex = routeStops.findIndex(stop => stop.id === location.activeStopId);
-  const nextIndex = (currentIndex + 1) % routeStops.length;
-  const nextStop = routeStops[nextIndex];
-  routeStops = routeStops.map((stop, index) => ({ ...stop, active: index === nextIndex }));
-  location = {
-    ...location,
-    lat: nextStop.lat,
-    lng: nextStop.lng,
-    activeStopId: nextStop.id,
-    activeStopName: nextStop.name,
-    status: nextIndex % 2 === 0 ? "Serving" : "In Transit",
-    speed: nextIndex % 2 === 0 ? "0 km/h" : "24 km/h",
-    lastUpdated: new Date().toISOString()
-  };
-  const truckIdx = providers.findIndex(p => p.id === "prov-truck-1");
-  if (truckIdx !== -1) {
-    providers[truckIdx] = {
-      ...providers[truckIdx],
-      lat: nextStop.lat,
-      lng: nextStop.lng,
-      activeStopId: nextStop.id,
-      activeStopName: nextStop.name,
-      status: location.status,
-      isAvailable: true
-    };
-  }
-  Object.assign(state, { location, routeStops });
-  res.json({ success: true, location, nextStop });
 }));
 
 app.get("/api/providers", endpoint(["providers","menuItems"], (req, res, state) => {
@@ -619,9 +600,10 @@ app.post("/api/menu/:id/rate", endpoint(["menuItems"], (req, res, state) => {
 
 app.get("/api/business-model", endpoint(["providers","orders","members"], (req, res, state) => {
   const { providers, orders, members } = state;
-  const gmvTotal = orders.reduce((s, o) => s + (o.total || 0), 0);
-  const commissionRevenue = orders.reduce((s, o) => s + (o.platformCommission ?? Math.round((o.total || 0) * 0.12)), 0);
-  const deliveryFeeRevenue = orders.reduce((s, o) => s + (o.deliveryFee || 0), 0);
+  const paid = orders.filter(isRevenue);
+  const gmvTotal = paid.reduce((s, o) => s + (o.total || 0), 0);
+  const commissionRevenue = paid.reduce((s, o) => s + (o.platformCommission ?? Math.round((o.total || 0) * 0.12)), 0);
+  const deliveryFeeRevenue = paid.reduce((s, o) => s + (o.deliveryFee || 0), 0);
   const activeMembers = members.filter(m => m.status === "active");
   const subscriptionMRR = activeMembers.reduce((s, m) => {
     if (m.plan === "monthly") return s + 1499;
@@ -995,7 +977,7 @@ app.post("/api/chat", endpoint(["chatMessages"], (req, res, state) => {
 
 app.get("/api/analytics", endpoint(["routeStops","providers","orders","members","spoilageLogs"], (req, res, state) => {
   const { routeStops, providers, orders, members, spoilageLogs } = state;
-  const validOrders = orders.filter(o => o.status !== "cancelled");
+  const validOrders = orders.filter(isRevenue);
   const totalRevenue = validOrders.reduce((sum, order) => sum + (order.total || 0), 0);
   const totalCommission = validOrders.reduce((sum, o) => sum + (o.platformCommission ?? Math.round((o.total || 0) * 0.12)), 0);
   const totalDeliveryFees = validOrders.reduce((sum, o) => sum + (o.deliveryFee || 0), 0);
@@ -1013,19 +995,16 @@ app.get("/api/analytics", endpoint(["routeStops","providers","orders","members",
     const stopOrders = validOrders.filter(o =>
       (o.pickupStop || "").toLowerCase().includes(stop.name.split(" ")[0].toLowerCase())
     );
-    const baselineOrders = stop.id === "cubbon" ? 39 : stop.id === "kanteerava" ? 30 : stop.id === "ulsoor" ? 23 : stop.id === "hsr" ? 21 : 18;
-    const totalStopOrders = baselineOrders + stopOrders.length;
+    const totalStopOrders = stopOrders.length;
     const footfall = stop.baseFootfall || 120;
-    const avgTicket = stopOrders.length > 0
-      ? Math.round(stopOrders.reduce((s, o) => s + o.total, 0) / stopOrders.length)
-      : 215;
+    const revenue = stopOrders.reduce((sum,o) => sum + o.total, 0);
     return {
       stop: stop.name,
       footfall,
       orders: totalStopOrders,
       liveDbOrders: stopOrders.length,
       conversion: `${((totalStopOrders / footfall) * 100).toFixed(1)}%`,
-      revenue: totalStopOrders * avgTicket
+      revenue
     };
   });
 
@@ -1126,7 +1105,7 @@ app.get("/api/stats", endpoint(["location","providers","orders","members","partn
   const { location, providers, orders, members, partners, athleteFeedback, routeRequests } = state;
   const today = new Date().toISOString().split("T")[0];
   const todayOrders = orders.filter(order => order.date === today);
-  const validOrders = orders.filter(o => o.status !== "cancelled");
+  const validOrders = orders.filter(isRevenue);
   const totalGMV = validOrders.reduce((sum, o) => sum + (o.total || 0), 0);
   const totalVendorEarnings = validOrders.reduce((sum, o) => sum + (o.vendorNetEarnings ?? Math.round((o.total || 0) * 0.88)), 0);
   const totalCommission = validOrders.reduce((sum, o) => sum + (o.platformCommission ?? Math.round((o.total || 0) * 0.12)), 0);
@@ -1143,7 +1122,7 @@ app.get("/api/stats", endpoint(["location","providers","orders","members","partn
     availableProviders: providers.filter(p => p.isAvailable && p.status !== "Offline").length,
     todayOrders: todayOrders.length,
     preordersCount: orders.filter(order => order.type === "preorder").length,
-    todayRevenue: todayOrders.reduce((sum, order) => sum + (order.total || 0), 0),
+    todayRevenue: todayOrders.filter(isRevenue).reduce((sum, order) => sum + (order.total || 0), 0),
     totalGMV,
     totalVendorEarnings,
     totalCommission,
@@ -1176,9 +1155,13 @@ if (fs.existsSync(path.join(frontendBuildDir, "index.html"))) {
 
 const PORT = Number(process.env.PORT) || 5000;
 if (require.main === module) {
+  operations.start();
   const release = () => checkout.expire().catch(e => console.error("Reservation expiry failed", e.code || e.name));
+  const reconcile = () => checkout.reconcile().catch(e => console.error("Payment sync failed", e.code || e.name));
   release();
+  reconcile();
   setInterval(release, 60000).unref();
+  setInterval(reconcile, 60000).unref();
   app.listen(PORT, () => console.log(`RefuelHub API running on http://localhost:${PORT}`));
 }
 

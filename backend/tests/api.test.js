@@ -150,6 +150,8 @@ test("order checkout records commission, handoff fees, and vendor net earnings",
   assert.equal(statusRes.status, 200);
   assert.equal((await statusRes.json()).status, "preparing");
 
+  const collection = await post("orders/" + order.id + "/collect", {}, vendor);
+  assert.equal(collection.status, 200);
   const modelRes = await request(`${baseUrl}/api/business-model`, {}, admin);
   const model = await modelRes.json();
   assert.ok(model.liveTotals.commissionRevenue > 0);

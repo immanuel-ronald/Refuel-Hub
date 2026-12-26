@@ -1,3 +1,4 @@
+import { Reviews, removePush } from './components/Community';
 import React, { useEffect, useState } from 'react';
 import Dashboard from './pages/Dashboard';
 import LiveLocation from './pages/LiveLocation';
@@ -13,14 +14,16 @@ import MenuManager from './pages/MenuManager';
 import Validation from './pages/Validation';
 import { API, apiFetch as fetch } from './config';
 import './styles/app.css';
+import './styles/operations.css';
 
 const NAV = [
   { id: 'dashboard', label: 'Vendor Dashboard', icon: '⚡' },
   { id: 'inventory', label: 'Menu & Availability', icon: '📦' },
   { id: 'orders', label: 'Orders & Pre-Orders', icon: '📋' },
-  { id: 'location', label: 'Live GPS & Route', icon: '📍', badge: 'LIVE' },
+  { id: 'location', label: 'Live GPS & Route', icon: '📍' },
   { id: 'members', label: 'Passes & Streaks', icon: '🏃' },
   { id: 'partners', label: 'Run Club Partners', icon: '🤝' },
+  { id: 'applications', label: 'Vendor applications', icon: '✓' },
   { id: 'analytics', label: 'Financials & Validation', icon: '📊' },
   { id: 'chat', label: 'Crew Live Chat', icon: '💬' },
 ];
@@ -82,6 +85,7 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
+      if (currentUser?.role === 'customer') await removePush().catch(() => {});
       const response = await fetch(API + '/auth/logout', { method: 'POST' });
       if (!response.ok) throw new Error();
       setCurrentUser(null);
@@ -125,6 +129,7 @@ export default function App() {
     orders: <Orders autoOpenModal={autoOpenOrderModal} resetModalFlag={() => setAutoOpenOrderModal(false)} onNavigate={navigateTo} />,
     members: <Members autoOpenModal={autoOpenMemberModal} resetModalFlag={() => setAutoOpenMemberModal(false)} initialFilter={initialFilter} onNavigate={navigateTo} />,
     partners: <Partners initialFilter={initialFilter} onNavigate={navigateTo} />,
+    applications: <Reviews />,
     analytics: <Analytics onNavigate={navigateTo} />,
     chat: <VendorChat />
   };
@@ -222,7 +227,7 @@ export default function App() {
           >
             <div className="truck-status">
               <span className="status-dot" />
-              <span>{liveStopName} (Live)</span>
+              <span>{liveStopName}</span>
             </div>
           </button>
         </div>}
@@ -231,7 +236,7 @@ export default function App() {
       <main className="main-content">
         <div className="portal-switch-bar">
           <span>
-            Vendor Operations Console • Demo Data{currentUser ? ` • Signed in as ${currentUser.name}` : ''}
+            Vendor Operations Console{currentUser ? ` • Signed in as ${currentUser.name}` : ''}
           </span>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <button className="btn btn-ghost btn-sm" onClick={handleLogout}>Sign out</button>

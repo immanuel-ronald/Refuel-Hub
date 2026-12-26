@@ -59,7 +59,10 @@ async function save(tx, state, before) {
       if (isDeepStrictEqual(previous,row)) continue;
       if (key === "orders") { await saveOrder(tx,row,previous); continue; }
       const data = plain(row);
-      if (key === "users") await tx.account.create({data:{id:row.id,email:row.disabled ? null : row.email,data}});
+      if (key === "users") {
+        if (previous) await tx.account.update({where:{id:row.id},data:{data}});
+        else await tx.account.create({data:{id:row.id,email:row.disabled ? null : row.email.toLowerCase(),data}});
+      }
       if (key === "providers") await tx.provider.upsert({where:{id:row.id},create:{id:row.id,data},update:{data}});
       if (key === "menuItems") {
         const values = {data,price:row.price,stock:row.stockCount};

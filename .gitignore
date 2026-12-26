@@ -7,3 +7,5 @@ backend/data/*.db-*
 **/.env.*.local
 *.log
 .DS_Store
+*.dump
+*.backup

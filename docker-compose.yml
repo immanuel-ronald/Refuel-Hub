@@ -3,6 +3,9 @@ services:
     build: ./backend
     environment:
       NODE_ENV: development
+      VAPID_CONTACT: ${VAPID_CONTACT:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       APP_ORIGIN: http://127.0.0.1:3000
       TRUST_PROXY: "1"
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}

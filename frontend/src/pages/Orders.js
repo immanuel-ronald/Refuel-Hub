@@ -1,3 +1,4 @@
+import { Scanner, GPSControl, call } from '../components/Operations';
 import { attemptKey, orderAction } from "../checkout";
 import React, { useRef, useState, useEffect } from 'react';
 import { API, apiFetch as fetch } from '../config';
@@ -76,6 +77,7 @@ function CalendarView({ selectedDate, onSelectDate, orderDates }) {
 }
 
 export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
+  const [scan, setScan] = useState(null);
   const [orders, setOrders] = useState([]);
   const [menu, setMenu] = useState([]);
   const [providers, setProviders] = useState([]);
@@ -106,6 +108,8 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
 
   useEffect(() => {
     fetchOrders();
+    const timer = setInterval(() => call('/orders').then(setOrders).catch(() => {}), 10000);
+    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -133,7 +137,7 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
   };
 
   const getItemPrice = (itemName) => {
-    const found = menu.find(m => m.name === itemName);
+    const found = menu.find(m => m.name === itemName && m.providerIds?.includes(form.providerId));
     return found ? found.price : 100;
   };
 
@@ -142,7 +146,7 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
   const attempt = useRef(null);
   const submitOrder = async () => {
     if (!form.customerName || form.items.length === 0) return alert('Please enter customer name and select at least 1 menu item.');
-    const body = JSON.stringify({ ...form, items: form.items.map(name => ({ id: menu.find(m => m.name === name)?.id, quantity: 1 })) });
+    const body = JSON.stringify({ ...form, items: form.items.map(name => ({ id: menu.find(m => m.name === name && m.providerIds?.includes(form.providerId))?.id, quantity: 1 })) });
     const response = await fetch(API + '/orders', {
       method: 'POST', body,
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': attemptKey(attempt, body) }
@@ -191,6 +195,8 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
         </button>
       </div>
 
+      {providerId && <GPSControl providerId={providerId} />}
+      {scan && <Scanner order={scan} close={() => setScan(null)} refresh={fetchOrders} />}
       {/* Filter Tabs */}
       <div style={{ display: 'flex', gap: '8px', marginBottom: '20px', flexWrap: 'wrap' }}>
         <button
@@ -257,7 +263,7 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
               <div className="empty-text">No orders matched this filter</div>
             </div>
           ) : (
-            <table className="data-table">
+            <table className="data-table ops-orders">
               <thead>
                 <tr>
                   <th>Time &amp; Stop</th>
@@ -301,11 +307,13 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
                         <option value="pending">⏳ Pending</option>
                         <option value="preparing">🥤 Preparing</option>
                         <option value="ready">🔔 Ready</option>
-                        <option value="completed">✅ Completed</option>
+                        <option value="completed" disabled={!!o.userId}>✅ Completed</option>
                         <option value="cancelled">❌ Cancelled</option>
                       </select>
                     </td>
                     <td>
+                      {o.userId && o.status === 'ready' && o.paymentStatus === 'paid' &&
+                        <button className="btn btn-primary btn-sm" onClick={() => setScan(o)}>Verify pickup</button>}
                       <div>{o.paymentStatus?.replaceAll('_', ' ')}</div>
                       {!o.online && o.paymentStatus === 'unpaid' && o.status !== 'cancelled' &&
                         <button className="btn btn-primary btn-sm" onClick={() => settlement(o, 'collect')}>Record payment</button>}
@@ -328,7 +336,7 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
               <div className="form-row">
                 <div className="form-group">
                   <label className="form-label">Provider / Stop</label>
-                  <select value={form.providerId} onChange={e => setForm(f => ({ ...f, providerId: e.target.value }))}>
+                  <select value={form.providerId} onChange={e => setForm(f => ({ ...f, items: [], providerId: e.target.value }))}>
                     {providers.filter(p => !providerId || p.id === providerId).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 </div>
@@ -369,7 +377,7 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
               <div className="form-group">
                 <label className="form-label">Select Nutrition Items *</label>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', maxHeight: '180px', overflowY: 'auto' }}>
-                  {menu.map(item => {
+                  {menu.filter(item => item.providerIds?.includes(form.providerId)).map(item => {
                     const isSelected = form.items.includes(item.name);
                     return (
                       <button

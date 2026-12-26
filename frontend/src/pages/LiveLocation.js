@@ -1,3 +1,4 @@
+import { GPSControl } from '../components/Operations';
 import React, { useState, useEffect } from 'react';
 import RouteMap from '../components/RouteMap';
 import { API, apiFetch as fetch } from '../config';
@@ -30,11 +31,6 @@ export default function LiveLocation({ onNavigate }) {
     const interval = setInterval(fetchLocation, 5000);
     return () => clearInterval(interval);
   }, []);
-
-  const simulateNextStop = async () => {
-    await fetch(`${API}/location/simulate`, { method: 'POST' });
-    fetchLocation();
-  };
 
   const updateStatus = async (status) => {
     await fetch(`${API}/location`, {
@@ -85,9 +81,6 @@ export default function LiveLocation({ onNavigate }) {
           </div>
         </div>
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          <button className="btn btn-primary" onClick={simulateNextStop}>
-            ⚡ Move Primary Truck to Next Stop
-          </button>
           <button className="btn btn-ghost" onClick={() => setShowStopModal(true)}>
             + Add Route Stop
           </button>
@@ -97,6 +90,7 @@ export default function LiveLocation({ onNavigate }) {
         </div>
       </div>
 
+      <GPSControl providerId="prov-truck-1" />
       {/* Weather & Cold Chain Alert Banner */}
       <div style={{
         background: loc.isRainWarning
@@ -241,7 +235,7 @@ export default function LiveLocation({ onNavigate }) {
                     <span style={{ fontWeight: 600, fontSize: '0.88rem', color: stop.active ? 'var(--orange)' : 'var(--text)' }}>
                       {stop.active ? '🚚 ' : '📍 '} {stop.name}
                     </span>
-                    {stop.active && <span className="badge badge-green">LIVE HERE</span>}
+                    {stop.active && <span className="badge badge-green">ACTIVE STOP</span>}
                   </div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', fontFamily: 'Space Mono, monospace' }}>
                     ⏰ {stop.time}

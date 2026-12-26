@@ -1,0 +1,99 @@
+.athlete-main {
+  max-width: 1450px;
+  margin: auto;
+  padding: clamp(14px, 2.4vw, 36px);
+}
+.athlete-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.athlete-split-grid > *, .main-content, .ops-stack { min-width: 0; }
+.athlete-main, .ops-stack, .ops-orders { overflow-wrap: anywhere; }
+.ops-stack, .ops-stack label, .pickup-pass, .ops-row, .ops-alert {
+  display: grid;
+  gap: 12px;
+  white-space: normal;
+}
+.ops-stack label, .ops-row, .ops-alert { gap: 6px; }
+.ops-stack small, .ops-alert small, .pickup-pass small { color: var(--text-dim); line-height: 1.55; }
+.ops-stack label { font-size: .88rem; }
+.ops-stack input, .ops-stack select { width: 100%; min-width: 0; }
+.ops-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.ops-row { padding-block: 12px; border-top: 1px solid var(--border); }
+.ops-dialog { z-index: 2000; }
+.ops-dialog .modal { max-width: 440px; max-height: 90dvh; overflow-y: auto; }
+.ops-dialog video { width: 100%; max-height: 35dvh; background: #05090f; border-radius: 12px; }
+.pickup-pass { padding: 12px; margin: 10px auto; justify-items: center; background: var(--surface); border-radius: 12px; text-align: center; }
+.pickup-pass strong { font: bold 1.1rem monospace; letter-spacing: .12em; }
+.ops-inbox {
+  position: absolute;
+  right: 12px;
+  top: calc(100% + 4px);
+  width: min(380px, calc(100vw - 24px));
+  max-height: 62dvh;
+  overflow-y: auto;
+  padding: 16px;
+  background: var(--surface);
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 52px #0007;
+}
+.ops-alert {
+  cursor: pointer;
+  background: var(--surface2);
+  color: var(--text);
+  text-align: left;
+  border: 1px solid var(--border);
+  padding: 12px;
+  border-radius: 10px;
+}
+.ops-alert:hover, .ops-alert:focus-visible { border-color: var(--orange); }
+.leaflet-container { isolation: isolate; z-index: 0; }
+.athlete-topbar { z-index: 100; }
+.athlete-main .section-card-header { flex-wrap: wrap; gap: 10px; }
+@media (max-width: 900px) {
+  .athlete-split-grid { grid-template-columns: minmax(0, 1fr); }
+  .athlete-main, .main-content { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+  .athlete-main input, .athlete-main select, .main-content input, .main-content select, textarea, .modal input { font-size: 16px; }
+  .btn, .customer-app-actions .btn, .modal button, .ops-orders select { min-height: 44px; touch-action: manipulation; }
+  .ops-orders, .ops-orders tbody, .ops-orders tr, .ops-orders td { display: block; width: 100%; min-width: 0; }
+  .ops-orders thead { display: none; }
+  .ops-orders tr { background: var(--surface2); padding: 12px; margin-bottom: 14px; border-radius: 12px; }
+  .ops-orders td { padding: 6px 0; max-width: none !important; white-space: normal; border: 0; }
+  .ops-orders td:last-child { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .ops-orders select { width: 100% !important; }
+  .portal-switch-bar { flex-wrap: wrap; gap: 10px; }
+}
+@media (max-width: 768px) {
+  .sidebar { height:80px; z-index:101; }
+  .sidebar-nav { display: flex; flex-direction: row; overflow: auto; gap: 5px; }
+  .sidebar-nav .nav-item { flex: 1 0 86px; min-height: 58px; }
+  .sidebar-nav .nav-label { display:block; font-size:.66rem; line-height:1.1; white-space:normal; }
+}
+@media (max-width: 560px) {
+  .customer-app-actions { grid-row: auto; grid-column: 1; flex-wrap: wrap; }
+  .customer-app-actions .badge { display: none; }
+  .athlete-vendor-link .athlete-action-label { display: inline; }
+  .athlete-main { padding-inline: 10px; }
+  .athlete-main .section-card { padding: 14px; }
+  .athlete-main [style*="grid-template-columns"] { grid-template-columns: minmax(0,1fr) !important; }
+  .athlete-main .btn { white-space: normal; }
+  .athlete-mobile-nav { grid-template-columns: repeat(5,minmax(0,1fr)); }
+}
+
+@media (max-width:768px) {
+  .portal-switch-bar {display:flex;}
+  .app-shell {display:block;max-width:100vw;}
+  .main-content {width:100%;overflow-x:clip;}
+  .sidebar {position:sticky;top:0;bottom:auto;}
+  .sidebar-nav {width:100%;overflow-x:auto;overflow-y:hidden;}
+  .sidebar-nav .nav-item {min-width:86px;}
+  .portal-switch-bar > span {display:none;}
+}
+
+.ops-assign { margin: 8px 0; font-size: .8rem; }
+.ops-assign summary { cursor: pointer; color: var(--orange); }
+.ops-assign label { display: flex; align-items: center; gap: 8px; min-height: 44px; white-space: normal; }
+.ops-assign input { width: 18px; height: 18px; }

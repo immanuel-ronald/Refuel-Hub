@@ -1,4 +1,5 @@
 const {DatabaseSync} = require("node:sqlite");
+if (!process.env.DATABASE_URL) throw Error("Set DATABASE_URL first");
 const store = require("./store");
 
 async function main() {
