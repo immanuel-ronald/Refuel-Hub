@@ -8,7 +8,7 @@ export default function Validation({ onNavigate }) {
 
   const loadValidation = () => {
     fetch(`${API}/feedback`)
-      .then(r => r.json())
+      .then(r => r.ok ? r.json() : Promise.reject())
       .then(d => {
         setData(d);
         setLoading(false);
@@ -33,11 +33,13 @@ export default function Validation({ onNavigate }) {
         expectedFootfall: `${Math.max(80, (req.votes || 10) * 5)}+ athletes`
       })
     });
-    if (res.ok) {
-      setDeployMessage(`Deployed "${req.hubName}" into active Route Stops!`);
-      setTimeout(() => setDeployMessage(''), 4000);
-      loadValidation();
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Could not deploy stop');
     }
+    setDeployMessage(`Deployed "${req.hubName}" into active Route Stops!`);
+    setTimeout(() => setDeployMessage(''), 4000);
+    loadValidation();
   };
 
   if (loading) {
@@ -192,7 +194,7 @@ export default function Validation({ onNavigate }) {
                   <strong style={{ fontSize: '0.94rem' }}>{fb.athleteName}</strong>
                   <div style={{ fontSize: '0.74rem', color: 'var(--orange)' }}>{fb.activity}</div>
                 </div>
-                <span style={{ color: 'var(--yellow)', fontSize: '0.9rem' }}>{'★'.repeat(fb.rating)}</span>
+                <span style={{ color: 'var(--yellow)', fontSize: '0.9rem' }}>{'★'.repeat(Math.max(0, Math.min(5, Math.round(Number(fb.rating) || 0))))}</span>
               </div>
               <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginBottom: 8 }}>
                 Route/Stop: <strong>{fb.routeOrStop}</strong>

@@ -18,7 +18,7 @@ export default function LiveLocation({ onNavigate }) {
 
   const fetchLocation = () => {
     fetch(`${API}/location`)
-      .then(r => r.json())
+      .then(r => r.ok ? r.json() : Promise.reject())
       .then(d => {
         setData(d);
         setLoading(false);
@@ -33,31 +33,43 @@ export default function LiveLocation({ onNavigate }) {
   }, []);
 
   const updateStatus = async (status) => {
-    await fetch(`${API}/location`, {
+    const res = await fetch(`${API}/location`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status })
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Could not update status');
+    }
     fetchLocation();
   };
 
   const updateProvider = async (providerId, patch) => {
-    await fetch(`${API}/providers/${providerId}`, {
+    const res = await fetch(`${API}/providers/${providerId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch)
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Could not update provider');
+    }
     fetchLocation();
   };
 
   const addStop = async (e) => {
     e.preventDefault();
     if (!stopForm.name.trim()) return;
-    await fetch(`${API}/routes/stops`, {
+    const res = await fetch(`${API}/routes/stops`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(stopForm)
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Could not add route stop');
+    }
     setShowStopModal(false);
     setStopForm({ name: '', area: 'Bengaluru', lat: '12.9716', lng: '77.5946', time: '06:00 AM - 08:30 AM', expectedFootfall: '100-150 athletes' });
     fetchLocation();
@@ -90,7 +102,7 @@ export default function LiveLocation({ onNavigate }) {
         </div>
       </div>
 
-      <GPSControl providerId="prov-truck-1" />
+      <GPSControl providerId="prov-truck-1" externalProvider={providers.find(p => p.id === 'prov-truck-1')} onProviderChange={fetchLocation} />
       {/* Weather & Cold Chain Alert Banner */}
       <div style={{
         background: loc.isRainWarning
@@ -185,7 +197,7 @@ export default function LiveLocation({ onNavigate }) {
           <div className="section-card">
             <div className="section-card-title" style={{ marginBottom: '12px' }}>PRIMARY TRUCK STATUS</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              {['Serving', 'In Transit', 'Parked', 'Offline'].map(st => (
+              {['Serving', 'In Transit', 'Paused', 'Offline'].map(st => (
                 <button
                   key={st}
                   onClick={() => updateStatus(st)}

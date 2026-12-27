@@ -12,7 +12,8 @@ Current decision — private demo only. Use synthetic records. The Docker build 
 - [ ] Run Razorpay test-mode orders, signed webhooks, late captures and full refunds on HTTPS staging. Check an actual payment against the provider dashboard. Keep subscriptions disabled.
 - [x] Add opt-in fleet GPS, timed fallback to scheduled stops, order notifications, pickup verification and vendor review.
 - [ ] Confirm push, camera and GPS on real phones over HTTPS before the pilot. Publish real menu availability, ingredients, allergens, pickup windows, cancellation terms and a support contact.
-- [ ] Deploy to access-controlled staging with HTTPS, separate secrets and persistent storage. Use managed PostgreSQL, a single API process for in-memory sessions, and scheduled backups. Restore a backup into a fresh environment, restart the service and verify order history. Test rollback, error alerts and logs that omit personal data.
+- [x] Prepare [Render infrastructure](PHASE4.md), test repeat releases and restore a synthetic PostgreSQL backup locally.
+- [ ] Approve the hosting budget before provisioning. Verify container CI and deploy to access-controlled staging with HTTPS, separate secrets and managed PostgreSQL. Confirm cloud recovery points, test rollback and restore, and verify failure alerts reach an operator.
 - [ ] Run CI and exercise registration through pickup on mobile devices with a slow connection. Verify a failed request can be retried without duplicate orders. Confirm local food business, privacy and payment obligations before launch.
 
 ## Suggested Bengaluru pilot

@@ -5,7 +5,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:17
@@ -32,6 +32,36 @@ jobs:
           npm run db:migrate
           npm run db:init -- demo
           TEST_DATABASE_URL="$DATABASE_URL" node --test tests/transactions.test.js
+      - name: Rehearse backup and restore with PostgreSQL 17
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" createdb -U postgres restored
+          docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc --no-owner --no-acl postgres |
+            docker exec -i "$PG_CONTAINER" pg_restore -U postgres -e --no-owner -d restored
+          counts() {
+            docker exec "$PG_CONTAINER" psql -U postgres -d "$1" -Atc 'SELECT (SELECT count(*) FROM "Purchase"), (SELECT count(*) FROM "Payment"), (SELECT count(*) FROM "Ledger"), (SELECT sum(stock) FROM "Product");'
+          }
+          test "$(counts postgres)" = "$(counts restored)"
+      - name: Build and exercise the production container
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker build -t refuel-release .
+          docker exec "$PG_CONTAINER" createdb -U postgres release
+          export DATABASE_URL=postgresql://postgres:ephemeral_ci_only@127.0.0.1:5432/release
+          for round in 1 2; do
+            docker run --rm --network host -e DATABASE_URL refuel-release npm run release
+          done
+          export ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          docker run -d --name refuel-web --network host -e DATABASE_URL -e ADMIN_PASSWORD \
+            -e ADMIN_EMAIL=ci@example.test -e RENDER_EXTERNAL_URL=https://fixture.onrender.com \
+            -e TRUST_PROXY=1 refuel-release
+          REFUEL_URL=http://127.0.0.1:10000 node infra/probe.js
+          curl -fsS http://127.0.0.1:10000/api/menu | jq -e 'length > 0 and all(.[]; .stockCount == 0)'
+          docker stop refuel-web
       - run: docker compose up --build --wait --wait-timeout 90
       - name: Check frontend and API through nginx
         run: |
@@ -39,4 +69,6 @@ jobs:
           curl -fsS http://127.0.0.1:3000/api/health | jq -e 'type == "object"'
           curl -fsS http://127.0.0.1:3000/api/menu | jq -e 'length > 0'
       - if: failure()
-        run: docker compose logs
+        run: |
+          docker logs refuel-web || true
+          docker compose logs

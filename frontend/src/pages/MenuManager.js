@@ -30,8 +30,9 @@ export default function MenuManager() {
   });
 
   const loadData = () => {
-    fetch(`${API}/menu`).then(r => r.json()).then(setMenu).catch(() => {});
-    fetch(`${API}/providers`).then(r => r.json()).then(setProviders).catch(() => {});
+    const jsonOk = r => r.ok ? r.json() : Promise.reject();
+    fetch(`${API}/menu`).then(jsonOk).then(d => Array.isArray(d) && setMenu(d)).catch(() => {});
+    fetch(`${API}/providers`).then(jsonOk).then(d => Array.isArray(d) && setProviders(d)).catch(() => {});
   };
 
   useEffect(() => {
@@ -39,22 +40,32 @@ export default function MenuManager() {
   }, []);
 
   const updateItem = async (id, patch) => {
-    await fetch(`${API}/menu/${id}`, {
+    const res = await fetch(`${API}/menu/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch)
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      alert(err.error || 'Could not update item');
+      return;
+    }
     loadData();
   };
 
   const createItem = async (e) => {
     e.preventDefault();
     if (!form.name.trim()) return;
-    await fetch(`${API}/menu`, {
+    const res = await fetch(`${API}/menu`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(form)
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      alert(err.error || 'Could not create item');
+      return;
+    }
     setShowModal(false);
     setForm(f => ({ ...f, name: '' }));
     loadData();
@@ -112,7 +123,7 @@ export default function MenuManager() {
                         <input type="checkbox" checked={item.providerIds?.includes(provider.id) || false}
                           onChange={e => updateItem(item.id, {providerIds:e.target.checked
                             ? [...(item.providerIds || []),provider.id]
-                            : item.providerIds.filter(id => id !== provider.id)})} />
+                            : (item.providerIds || []).filter(id => id !== provider.id)})} />
                         {provider.name}
                       </label>
                     ))}
@@ -137,7 +148,7 @@ export default function MenuManager() {
                       -
                     </button>
                     <span style={{ fontFamily: 'Space Mono, monospace', minWidth: 24, textAlign: 'center' }}>
-                      {item.stockCount ?? 15}
+                      {item.stockCount ?? 0}
                     </span>
                     <button
                       className="btn btn-ghost btn-sm"

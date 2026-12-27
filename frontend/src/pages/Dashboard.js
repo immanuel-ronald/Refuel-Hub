@@ -8,10 +8,11 @@ export default function Dashboard({ onNavigate }) {
   const [providers, setProviders] = useState([]);
 
   const loadDashboard = () => {
-    fetch(`${API}/stats`).then(r => r.json()).then(setStats).catch(() => {});
-    fetch(`${API}/orders`).then(r => r.json()).then(d => setRecentOrders(d.slice(0, 5))).catch(() => {});
-    fetch(`${API}/menu`).then(r => r.json()).then(setMenu).catch(() => {});
-    fetch(`${API}/providers`).then(r => r.json()).then(setProviders).catch(() => {});
+    const jsonOk = r => r.ok ? r.json() : Promise.reject();
+    fetch(`${API}/stats`).then(jsonOk).then(setStats).catch(() => {});
+    fetch(`${API}/orders`).then(jsonOk).then(d => Array.isArray(d) && setRecentOrders(d.slice(0, 5))).catch(() => {});
+    fetch(`${API}/menu`).then(jsonOk).then(d => Array.isArray(d) && setMenu(d)).catch(() => {});
+    fetch(`${API}/providers`).then(jsonOk).then(d => Array.isArray(d) && setProviders(d)).catch(() => {});
   };
 
   useEffect(() => {
@@ -22,7 +23,7 @@ export default function Dashboard({ onNavigate }) {
     const primary = providers.find(p => p.id === 'prov-truck-1');
     if (!primary) return;
     const nextAvail = !primary.isAvailable;
-    await fetch(`${API}/providers/prov-truck-1`, {
+    const res = await fetch(`${API}/providers/prov-truck-1`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -30,6 +31,10 @@ export default function Dashboard({ onNavigate }) {
         status: nextAvail ? 'Serving' : 'Paused'
       })
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Failed to update provider availability');
+    }
     loadDashboard();
   };
 

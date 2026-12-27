@@ -3,10 +3,19 @@ import { QRCodeSVG } from 'qrcode.react';
 import { API, apiFetch } from '../config';
 import RouteMap from './RouteMap';
 
-export async function call(path, body, method = body ? 'POST' : 'GET') {
-  const res = await apiFetch(API + path, {method, headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Request failed');
+export async function call(path, body, method = body !== undefined ? 'POST' : 'GET') {
+  const init = { method };
+  if (body !== undefined) {
+    init.headers = { 'Content-Type': 'application/json' };
+    init.body = JSON.stringify(body);
+  }
+  const res = await apiFetch(API + path, init);
+  const text = await res.text();
+  let data = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = null; }
+  }
+  if (!res.ok) throw new Error(data?.error || 'Request failed');
   return data;
 }
 
@@ -51,6 +60,7 @@ export function Scanner({order, close, refresh}) {
         stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
         if (closed) return stop();
         const element=video.current;
+        if (!element) return stop();
         element.srcObject=stream;
         await element.play();
         if (closed) return stop();
@@ -97,13 +107,14 @@ export function Scanner({order, close, refresh}) {
   </div>;
 }
 
-export function GPSControl({providerId}) {
+export function GPSControl({providerId, externalProvider, onProviderChange}) {
   const [sharing,setSharing]=useState(false);
   const [message,setMessage]=useState('');
   const [provider,setProvider]=useState(null);
   useEffect(()=>{
+    if (externalProvider) { setProvider(externalProvider); return; }
     call('/providers').then(rows=>setProvider(rows.find(p=>p.id===providerId))).catch(e=>setMessage(e.message));
-  },[providerId]);
+  },[providerId, externalProvider]);
   useEffect(()=>{
     if (!sharing) return;
     let closed=false, pending=false;
@@ -138,7 +149,9 @@ export function GPSControl({providerId}) {
     try {
       const active=!provider.isAvailable;
       if (!active) setSharing(false);
-      setProvider(await call('/providers/'+providerId,{isAvailable:active,status:active?'Serving':'Offline'},'PATCH'));
+      const updated = await call('/providers/'+providerId,{isAvailable:active,status:active?'Serving':'Offline'},'PATCH');
+      setProvider(updated);
+      if (onProviderChange) onProviderChange(updated);
     } catch (e) { setMessage(e.message); }
   }
   return <section className="section-card ops-stack">
@@ -167,7 +180,8 @@ export function Fleet({orders}) {
     return ()=>{closed=true;clearInterval(timer);};
   },[]);
   const active=orders.filter(o=>!['completed','cancelled'].includes(o.status)).map(o=>o.providerId);
-  const providers=active.length?rows.filter(p=>active.includes(p.id)):rows;
+  const matched=active.length?rows.filter(p=>active.includes(p.id)):[];
+  const providers=matched.length?matched:rows;
   const live=providers.filter(p=>p.gpsAt && Date.now()-p.gpsAt<90000);
   return <section className="section-card ops-stack">
     <div className="section-card-title">Pickup locations</div>

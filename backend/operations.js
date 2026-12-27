@@ -70,7 +70,7 @@ function install(app) {
     const {decision,reason}=req.body;
     if (decision==="revoked" && a.status==="approved") {
       const provider=s.providers.find(p=>p.id===a.providerId);
-      Object.assign(provider,{status:"Offline",isAvailable:false});
+      if (provider) Object.assign(provider,{status:"Offline",isAvailable:false});
       positions.delete(a.providerId);
     } else if (a.status==="pending" && decision==="approved") {
       const stop=s.routeStops.find(r=>r.id===a.stopId);

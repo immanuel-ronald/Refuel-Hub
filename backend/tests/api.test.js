@@ -420,6 +420,40 @@ test("legacy staff credentials are disabled on database upgrade", () => {
   assert.equal(data.users.filter(u => u.authVersion === 2 && !u.disabled).length, 2);
 });
 
+test("menu availability, stops, provider stop and chat validation enforce constraints", async () => {
+  assert.equal((await request(baseUrl + "/api/menu/1", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ stockCount: 0 })
+  }, admin)).status, 200);
+  assert.equal((await request(baseUrl + "/api/menu/1", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ availability: "available" })
+  }, admin)).status, 400);
+  assert.equal((await request(baseUrl + "/api/menu/1", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ stockCount: 4 })
+  }, admin)).status, 200);
+  const lowItem = (await (await request(baseUrl + "/api/menu")).json()).find(i => i.id === 1);
+  assert.equal(lowItem.availability, "low_stock");
+
+  assert.equal((await post("routes/stops", { name: "Bad", lat: "", lng: "" }, admin)).status, 400);
+  assert.equal((await post("routes/stops", { name: "Bad", lat: 95, lng: 77 }, admin)).status, 400);
+  assert.equal((await request(baseUrl + "/api/providers/prov-truck-1", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ activeStopId: "does-not-exist" })
+  }, admin)).status, 400);
+
+  const chatRes = await post("chat", { sender: "vendor", name: "Crew Test", text: "Ready at gate" }, admin);
+  assert.equal(chatRes.status, 201);
+  const msg = await chatRes.json();
+  assert.equal(msg.sender, "vendor");
+  assert.equal(msg.name, "Crew Test");
+});
+
 test("authentication requests are rate limited", async () => {
   let result;
   for (let i = 0; i < 16; i++) result = await post("auth/login", {});

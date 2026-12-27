@@ -10,7 +10,7 @@ const hour = 3600000;
 
 function installSecurity(app, store) {
   const production = process.env.NODE_ENV === "production";
-  const origin = process.env.APP_ORIGIN || "http://localhost:3000";
+  const origin = process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || "http://localhost:3000";
   const url = new URL(origin);
   if (url.origin !== origin || (production && !origin.startsWith("https://"))) {
     throw Error("Set APP_ORIGIN to the exact HTTPS origin without a trailing slash");
@@ -68,8 +68,9 @@ function installSecurity(app, store) {
       "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
     const write = !["GET", "HEAD"].includes(req.method);
     // CRA changes Origin to its API target during local development.
+    const devOrigins = ["http://localhost:5000", "http://127.0.0.1:3000", "http://127.0.0.1:5000"];
     const localProxy = !production && origin === "http://localhost:3000" &&
-      req.headers.origin === "http://localhost:5000" && req.get("X-Refuel-Request") === "1";
+      devOrigins.includes(req.headers.origin) && req.get("X-Refuel-Request") === "1";
     if ((req.headers.origin && req.headers.origin !== origin && !localProxy) ||
         (write && (req.headers["sec-fetch-site"] === "cross-site" ||
         (!req.headers.origin && req.get("X-Refuel-Request") !== "1")))) {
@@ -109,7 +110,7 @@ function installSecurity(app, store) {
       return res.status(400).json({ error: "Invalid request fields" });
     }
     const strings = ["name","email","phone","status","activeStopId","activeStopName","activity","routeOrStop",
-      "category","willingnessToPay","preferredTime","text","plan","preferredStop","userId","expiryDate","contactPerson",
+      "category","willingnessToPay","preferredTime","text","sender","plan","preferredStop","userId","expiryDate","contactPerson",
       "type","notes","discountRate","groupName","orderId"];
     if (strings.some(key => body[key] != null && typeof body[key] !== "string") ||
         (body.waypoints && (!Array.isArray(body.waypoints) || body.waypoints.some(w => !w || typeof w !== "object")))) {

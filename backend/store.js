@@ -96,10 +96,16 @@ async function run(keys, write, work) {
   }, {isolationLevel:write ? "ReadCommitted" : "RepeatableRead", timeout:15000});
 }
 
-async function initialize(state) {
+async function initialize(state, ensure = false) {
   if (!db) throw Error("Set DATABASE_URL first");
   await db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(8421702)`;
+    if (ensure && await tx.collection.findUnique({where:{name:"location"}})) {
+      const required = Object.keys(state).filter(name=>!tables.includes(name));
+      if (await tx.collection.count({where:{name:{in:required}}}) !== required.length)
+        throw Error("Incomplete database, refusing to overwrite existing records");
+      return;
+    }
     if (await tx.collection.count() || await tx.account.count() || await tx.product.count() ||
         await tx.provider.count() || await tx.purchase.count()) throw Error("Target is not empty");
     await save(tx,state,{});
@@ -110,4 +116,8 @@ async function findAccount(email) {
   if (db) return (await db.account.findUnique({where:{email}}))?.data;
   return sqlite.snapshot().users.find(u => u.email === email && !u.disabled);
 }
-module.exports = { run, initialize, findAccount, close:async () => db?.$disconnect() };
+async function ready() {
+  if (!db) return Boolean(sqlite.snapshot().location);
+  return Boolean(await db.collection.findUnique({where:{name:"location"},select:{name:true}}));
+}
+module.exports = { run, initialize, findAccount, ready, close:async () => db?.$disconnect() };

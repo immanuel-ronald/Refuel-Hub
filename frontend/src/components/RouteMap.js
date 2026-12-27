@@ -19,10 +19,11 @@ export default function RouteMap({
   // Compute SVG bounding box for all points (providers + waypoints + origin)
   const svgScene = useMemo(() => {
     const pts = [];
-    if (origin && Number.isFinite(origin.lat) && Number.isFinite(origin.lng)) pts.push(origin);
-    waypoints.forEach(w => pts.push(w));
-    providers.forEach(p => pts.push(p));
-    stops.forEach(s => pts.push(s));
+    const hasCoords = p => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng));
+    if (hasCoords(origin)) pts.push(origin);
+    waypoints.forEach(w => { if (hasCoords(w)) pts.push(w); });
+    providers.forEach(p => { if (hasCoords(p)) pts.push(p); });
+    stops.forEach(s => { if (hasCoords(s)) pts.push(s); });
 
     if (pts.length === 0) {
       return { project: () => ({ x: 250, y: 150 }) };
@@ -89,7 +90,7 @@ export default function RouteMap({
             className: 'route-wp-icon',
             html: `<div style="background:#101827;color:#fff;border:2px solid #ff7a1a;border-radius:12px;padding:2px 8px;font-size:11px;font-weight:700;white-space:nowrap;">${idx === 0 ? 'START' : 'FINISH'}</div>`
           });
-          window.L.marker([w.lat, w.lng], { icon: wpIcon }).addTo(group).bindPopup(`<b>${mapText(w.name)}</b>`);
+          window.L.marker([w.lat, w.lng], { icon: wpIcon }).addTo(group).bindPopup(`<b>${mapText(w.name || w.label || 'Waypoint')}</b>`);
         }
       });
     }
@@ -106,16 +107,19 @@ export default function RouteMap({
     }
 
     providers.forEach(p => {
+      if (!Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return;
       const isMatched = matchedProviderIds.includes(p.id);
       const isSelected = selectedProviderId === p.id;
       const bg = isSelected ? '#55d89a' : isMatched ? '#ff7a1a' : '#172436';
       const border = isSelected ? '#ffffff' : isMatched ? '#55d89a' : '#556980';
+      const typeStr = String(p.type || '');
+      const nameStr = String(p.name || 'Hub');
       const icon = window.L.divIcon({
         className: 'provider-pin-icon',
-        html: `<div style="background:${bg};color:${isSelected ? '#08111f' : '#fff'};border:2px solid ${border};border-radius:16px;padding:4px 9px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.45);">${p.type.includes('Truck') ? '🚚' : p.type.includes('Van') ? '🚐' : '📍'} ${mapText(p.name.split(' ')[0])}</div>`
+        html: `<div style="background:${bg};color:${isSelected ? '#08111f' : '#fff'};border:2px solid ${border};border-radius:16px;padding:4px 9px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.45);">${typeStr.includes('Truck') ? '🚚' : typeStr.includes('Van') ? '🚐' : '📍'} ${mapText(nameStr.split(' ')[0])}</div>`
       });
       const marker = window.L.marker([p.lat, p.lng], { icon }).addTo(group);
-      marker.bindPopup(`<b>${mapText(p.name)}</b><br/>${mapText(p.activeStopName)}<br/>Status: ${mapText(p.status)}`);
+      marker.bindPopup(`<b>${mapText(nameStr)}</b><br/>${mapText(p.activeStopName || '')}<br/>Status: ${mapText(p.status || '')}`);
       marker.on('click', () => onSelectProvider && onSelectProvider(p));
       bounds.push([p.lat, p.lng]);
     });
@@ -209,12 +213,13 @@ export default function RouteMap({
               />
               {waypoints.map((w, idx) => {
                 const pt = svgScene.project(w.lat, w.lng);
+                const wpLabel = String(w.name || w.label || `Stop ${idx + 1}`);
                 return (
-                  <g key={`${mapText(w.name)}-${idx}`}>
+                  <g key={`${mapText(wpLabel)}-${idx}`}>
                     <circle cx={pt.x} cy={pt.y} r={idx === 0 || idx === waypoints.length - 1 ? 6 : 4} fill="#08111f" stroke="#ff7a1a" strokeWidth="2.5" />
                     {(idx === 0 || idx === waypoints.length - 1) && (
                       <text x={pt.x + 9} y={pt.y + 4} fill="#c9d6e4" fontSize="10" fontFamily="Space Mono, monospace">
-                        {idx === 0 ? `START: ${w.name.split(' ')[0]}` : `END: ${w.name.split(' ')[0]}`}
+                        {idx === 0 ? `START: ${wpLabel.split(' ')[0]}` : `END: ${wpLabel.split(' ')[0]}`}
                       </text>
                     )}
                   </g>

@@ -9,6 +9,7 @@
     "test": "node --test",
     "db:generate": "prisma generate",
     "db:migrate": "node --env-file-if-exists=.env.local node_modules/prisma/build/index.js migrate deploy",
+    "release": "npm run db:migrate && node --env-file-if-exists=.env.local initialize.js ensure",
     "db:init": "node --env-file-if-exists=.env.local initialize.js",
     "db:backup": "node --env-file-if-exists=.env.local backup.js",
     "test:mobile": "node mobile-check.js"

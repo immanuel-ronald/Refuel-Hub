@@ -1,0 +1,36 @@
+# Apply only after reviewing the paid resources in Render.
+services:
+  - type: web
+    name: refuelhub
+    runtime: docker
+    plan: starter
+    region: singapore
+    branch: main
+    numInstances: 1
+    autoDeployTrigger: checksPass
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    preDeployCommand: npm run release
+    healthCheckPath: /readyz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: refuelhub-db
+          property: connectionString
+databases:
+  - name: refuelhub-db
+    databaseName: refuelhub
+    user: refuelhub
+    region: singapore
+    plan: 0.1c-256mb
+    diskSizeGB: 5
+    postgresMajorVersion: "17"
+    ipAllowList: []

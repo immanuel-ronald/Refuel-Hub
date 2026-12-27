@@ -101,9 +101,10 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
   });
 
   const fetchOrders = () => {
-    fetch(`${API}/orders`).then(r => r.json()).then(setOrders).catch(() => {});
-    fetch(`${API}/menu`).then(r => r.json()).then(setMenu).catch(() => {});
-    fetch(`${API}/providers`).then(r => r.json()).then(setProviders).catch(() => {});
+    const jsonOk = r => r.ok ? r.json() : Promise.reject();
+    fetch(`${API}/orders`).then(jsonOk).then(d => Array.isArray(d) && setOrders(d)).catch(() => {});
+    fetch(`${API}/menu`).then(jsonOk).then(d => Array.isArray(d) && setMenu(d)).catch(() => {});
+    fetch(`${API}/providers`).then(jsonOk).then(d => Array.isArray(d) && setProviders(d)).catch(() => {});
   };
 
   useEffect(() => {
@@ -142,11 +143,18 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
   };
 
   const calcSubtotal = () => form.items.reduce((s, itemName) => s + getItemPrice(itemName), 0);
+  const selectedProviderObj = providers.find(p => p.id === form.providerId);
+  const estDeliveryFee = form.fulfillmentMode === 'route_handoff' ? (selectedProviderObj?.deliveryFee ?? 25) : 0;
+  const calcEstimatedTotal = () => calcSubtotal() + estDeliveryFee;
 
   const attempt = useRef(null);
   const submitOrder = async () => {
     if (!form.customerName || form.items.length === 0) return alert('Please enter customer name and select at least 1 menu item.');
-    const body = JSON.stringify({ ...form, items: form.items.map(name => ({ id: menu.find(m => m.name === name && m.providerIds?.includes(form.providerId))?.id, quantity: 1 })) });
+    const resolvedItems = form.items
+      .map(name => ({ id: menu.find(m => m.name === name && m.providerIds?.includes(form.providerId))?.id, quantity: 1 }))
+      .filter(line => line.id !== undefined);
+    if (!resolvedItems.length) return alert('Selected items are not valid for this provider.');
+    const body = JSON.stringify({ ...form, items: resolvedItems });
     const response = await fetch(API + '/orders', {
       method: 'POST', body,
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': attemptKey(attempt, body) }
@@ -158,7 +166,7 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
     setForm({
       customerName: '', phone: '', providerId: providerId || 'prov-truck-1', fulfillmentMode: 'hub_pickup',
       items: [], date: new Date().toISOString().split('T')[0], time: '06:30',
-      type: 'preorder', pickupTime: '06:45 AM', isGroupOrder: false, groupName: '', paymentMethod: 'UPI'
+      type: 'preorder', pickupTime: '06:45 AM', isGroupOrder: false, groupName: '', paymentMethod: 'Pay at collection'
     });
     fetchOrders();
   };
@@ -379,23 +387,26 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', maxHeight: '180px', overflowY: 'auto' }}>
                   {menu.filter(item => item.providerIds?.includes(form.providerId)).map(item => {
                     const isSelected = form.items.includes(item.name);
+                    const soldOut = item.availability === 'sold_out' || Number(item.stockCount ?? 0) <= 0;
                     return (
                       <button
                         key={item.id}
                         type="button"
+                        disabled={soldOut}
                         onClick={() => toggleItem(item.name)}
                         style={{
                           padding: '8px 10px',
                           borderRadius: 'var(--radius-sm)',
                           fontSize: '0.76rem',
                           textAlign: 'left',
+                          opacity: soldOut ? 0.5 : 1,
                           border: isSelected ? '1px solid var(--orange)' : '1px solid var(--border)',
                           background: isSelected ? 'var(--orange-glow)' : 'var(--surface3)',
                           color: isSelected ? 'var(--orange)' : 'var(--text)'
                         }}
                       >
                         <div style={{ fontWeight: 'bold' }}>{item.icon || '🥗'} {item.name}</div>
-                        <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>₹{item.price} • {item.protein} P</div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>₹{item.price} • {item.protein} P • {soldOut ? 'Sold out' : `${item.stockCount} left`}</div>
                       </button>
                     );
                   })}
@@ -405,7 +416,7 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
 
             <div className="modal-actions">
               <button className="btn btn-ghost" onClick={() => setShowModal(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={submitOrder}>Submit Order (₹{calcSubtotal()})</button>
+              <button className="btn btn-primary" onClick={submitOrder}>Submit Order (₹{calcEstimatedTotal()})</button>
             </div>
           </div>
         </div>

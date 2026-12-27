@@ -114,7 +114,7 @@ export default function App() {
   };
 
   const navigateTo = (targetPage, options = {}) => {
-    setPage(targetPage);
+    setPage(targetPage === 'menu' ? 'inventory' : targetPage);
     if (options.openOrderModal) setAutoOpenOrderModal(true);
     if (options.openMemberModal) setAutoOpenMemberModal(true);
     if (options.filter) setInitialFilter(options.filter);

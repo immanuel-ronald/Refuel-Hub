@@ -1,0 +1,26 @@
+name: RefuelHub uptime
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: refuelhub-uptime
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: vars.REFUEL_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check HTTPS, API, database and React bundle
+        env:
+          REFUEL_URL: ${{ vars.REFUEL_URL }}
+        run: node infra/probe.js

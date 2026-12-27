@@ -1,5 +1,7 @@
 # Refuel Hub
 
+See [Render deployment and recovery](PHASE4.md) for production configuration, CI/CD, HTTPS, monitoring and managed backups. The local Compose setup remains a private demo.
+
 See [Field operations](PHASE3.md) for GPS, pickup QR codes, notifications and vendor review.
 
 See [PostgreSQL and Razorpay setup](PHASE2.md) for migrations, checkout, reconciliation, refunds and recovery.
@@ -68,7 +70,7 @@ Browser / React SPA
         |
         | /api requests
         v
-Nginx reverse proxy (production) --> Express API --> PostgreSQL / local SQLite
+Render HTTPS proxy --> Express + React --> Managed PostgreSQL
                                   |
                                   --> Seed data in db.json
 ```
@@ -132,7 +134,7 @@ Use the same site for React and /api. For local development, npm start in backen
 | Variable | Purpose |
 |---|---|
 | NODE_ENV | Set production in the deployed process for HTTPS-only session cookies and startup checks |
-| APP_ORIGIN | Exact public HTTPS origin in production, including any nonstandard port, without trailing slash |
+| APP_ORIGIN | Optional override for Render's generated HTTPS origin. Use an exact origin without a trailing slash |
 | ADMIN_EMAIL, ADMIN_PASSWORD | One operator account, required in production |
 | VENDOR_EMAIL, VENDOR_PASSWORD, VENDOR_PROVIDER_ID | Optional bootstrap vendor, e.g. provider prov-truck-1 |
 | TRUST_PROXY | Set 1 only behind one isolated reverse proxy that overwrites X-Forwarded-For |
@@ -227,4 +229,4 @@ The backend tests use a temporary SQLite database and do not modify the demo dat
 - Verify Razorpay test-mode checkout on staging before enabling live processing
 - Connect weather and cold-chain sensors
 - Expand CI coverage with browser checkout and access control tests
-- Deploy with TLS and managed persistence
+- Rehearse the managed deployment and recovery procedure on staging

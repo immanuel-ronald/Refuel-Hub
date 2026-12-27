@@ -8,6 +8,7 @@ const checkout = require("./checkout");
 const operations = require("./operations");
 
 const app = express();
+const manageShutdown = require("./runtime").install(app, store);
 
 
 const SUBSCRIPTION_PLANS = {
@@ -311,11 +312,10 @@ app.patch("/api/providers/:id", endpoint(["location","routeStops","providers","m
       Object.keys(updates).some(k => k !== "isAvailable" && typeof updates[k] !== "string")) return res.sendStatus(400);
   if (updates.activeStopId) {
     const stop = routeStops.find(s => s.id === updates.activeStopId);
-    if (stop) {
-      updates.activeStopName = stop.name;
-      updates.lat = stop.lat;
-      updates.lng = stop.lng;
-    }
+    if (!stop) return res.status(400).json({ error: "Selected route stop was not found" });
+    updates.activeStopName = stop.name;
+    updates.lat = stop.lat;
+    updates.lng = stop.lng;
   }
 
   providers[idx] = { ...providers[idx], ...updates };
@@ -347,15 +347,19 @@ app.get("/api/routes", endpoint(["routeStops","athleteRoutes"], (req, res, state
 app.post("/api/routes/stops", endpoint(["routeStops"], (req, res, state) => {
   const { routeStops } = state;
   const { name, area, lat, lng, time, expectedFootfall } = req.body;
-  if (!name || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
+  const parsedLat = lat === "" || lat === null || lat === undefined ? NaN : Number(lat);
+  const parsedLng = lng === "" || lng === null || lng === undefined ? NaN : Number(lng);
+  if (typeof name !== "string" || !name.trim() ||
+      !Number.isFinite(parsedLat) || parsedLat < -90 || parsedLat > 90 ||
+      !Number.isFinite(parsedLng) || parsedLng < -180 || parsedLng > 180) {
     return res.status(400).json({ error: "Stop name and valid lat/lng coordinates are required" });
   }
   const stop = {
     id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24) + "-" + uuidv4().slice(0, 4),
     name: name.trim(),
     area: area || "Bengaluru",
-    lat: Number(lat),
-    lng: Number(lng),
+    lat: parsedLat,
+    lng: parsedLng,
     time: time || "06:00 AM - 08:30 AM",
     expectedFootfall: expectedFootfall || "80-120 athletes",
     baseFootfall: 100,
@@ -566,6 +570,7 @@ app.patch("/api/menu/:id", endpoint(["menuItems"], (req, res, state) => {
   if (index === -1) return res.status(404).json({ error: "Menu item not found" });
   const updates = fields(req.body, ["price", "stockCount", "availability", "providerIds", "popular"]);
   if (("price" in updates && (!Number.isSafeInteger(updates.price) || updates.price <= 0 || updates.price > 100000)) ||
+      ("availability" in updates && !["available", "low_stock", "sold_out"].includes(updates.availability)) ||
       ("providerIds" in updates && !Array.isArray(updates.providerIds))) return res.sendStatus(400);
   if (updates.stockCount !== undefined) {
     updates.stockCount = Number(updates.stockCount);
@@ -573,9 +578,13 @@ app.patch("/api/menu/:id", endpoint(["menuItems"], (req, res, state) => {
       return res.status(400).json({ error: "Stock count must be a non-negative number" });
     }
     if (updates.stockCount === 0) updates.availability = "sold_out";
-    else if (menuItems[index].stockCount === 0 && menuItems[index].availability === "sold_out" && updates.availability === undefined) {
-      updates.availability = "available";
+    else if (updates.availability === undefined) {
+      updates.availability = updates.stockCount <= 5 ? "low_stock" : "available";
     }
+  }
+  const resultingStock = updates.stockCount !== undefined ? updates.stockCount : Number(menuItems[index].stockCount ?? 0);
+  if (resultingStock === 0 && updates.availability && updates.availability !== "sold_out") {
+    return res.status(400).json({ error: "Restock item before marking it available" });
   }
   menuItems[index] = { ...menuItems[index], ...updates };
   res.json(menuItems[index]);
@@ -748,12 +757,13 @@ app.get("/api/members", endpoint(["members"], (req, res, state) => {
 
 app.post("/api/members", endpoint(["members"], (req, res, state) => {
   const { members } = state;
-  if (!req.body.name) return res.status(400).json({ error: "Member name is required" });
-  const plan = req.body.plan || "monthly";
-  const planPrice = SUBSCRIPTION_PLANS[plan]?.price || 1499;
+  if (typeof req.body.name !== "string" || !req.body.name.trim()) return res.status(400).json({ error: "Member name is required" });
+  const plan = ["weekly", "monthly", "event"].includes(req.body.plan) ? req.body.plan : "monthly";
+  const planPrice = SUBSCRIPTION_PLANS[plan]?.price ?? 199;
   const member = {
     id: uuidv4(),
     ...fields(req.body, memberFields),
+    name: req.body.name.trim(),
     plan,
     planPrice,
     joinDate: new Date().toISOString().split("T")[0],
@@ -960,13 +970,18 @@ app.get("/api/chat", endpoint(["chatMessages"], (req, res, state) => {
 
 app.post("/api/chat", endpoint(["chatMessages"], (req, res, state) => {
   const { chatMessages } = state;
-  if (!req.body.text) return res.status(400).json({ error: "Message text is required" });
+  if (typeof req.body.text !== "string" || !req.body.text.trim()) return res.status(400).json({ error: "Message text is required" });
   const nextId = chatMessages.reduce((m, msg) => Math.max(m, Number(msg.id) || 0), 0) + 1;
+  const allowedSenders = ["customer", "vendor", "admin"];
+  const sender = req.user.role === "admin" && allowedSenders.includes(req.body.sender) ? req.body.sender : req.user.role;
+  const name = req.user.role === "admin" && typeof req.body.name === "string" && req.body.name.trim()
+    ? req.body.name.trim().slice(0, 80)
+    : req.user.name;
   const message = {
     id: nextId,
-    sender: req.user.role,
-    name: req.user.name,
-    text: req.body.text,
+    sender,
+    name,
+    text: req.body.text.trim(),
     time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })
   };
   chatMessages.push(message);
@@ -1142,7 +1157,7 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: status === 500 ? "Internal server error" : "Invalid request" });
 });
 
-// ── OPTIONAL STATIC FRONTEND SERVING (SINGLE-PORT DEMO DEPLOY) ────────────
+// Serve the SPA and API on one origin behind the managed TLS proxy.
 
 const frontendBuildDir = path.join(__dirname, "..", "frontend", "build");
 if (fs.existsSync(path.join(frontendBuildDir, "index.html"))) {
@@ -1162,7 +1177,8 @@ if (require.main === module) {
   reconcile();
   setInterval(release, 60000).unref();
   setInterval(reconcile, 60000).unref();
-  app.listen(PORT, () => console.log(`RefuelHub API running on http://localhost:${PORT}`));
+  manageShutdown(app.listen(PORT, "0.0.0.0", () =>
+    console.log(JSON.stringify({event:"listening",port:PORT}))));
 }
 
 module.exports = {

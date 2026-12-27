@@ -30,6 +30,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
 
   // Core data
   const [menu, setMenu] = useState([]);
+  const [providers, setProviders] = useState([]);
   const [stops, setStops] = useState([]);
   const [routes, setRoutes] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -92,22 +93,24 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
   const activeAthleteName = currentUser?.name || 'Guest';
 
   const loadCoreData = useCallback(() => {
-    fetch(`${API}/menu`).then(r => r.json()).then(setMenu).catch(() => {});
-    fetch(`${API}/location`).then(r => r.json()).then(data => {
+    const jsonOk = r => r.ok ? r.json() : Promise.reject();
+    fetch(`${API}/menu`).then(jsonOk).then(d => Array.isArray(d) && setMenu(d)).catch(() => {});
+    fetch(`${API}/providers`).then(jsonOk).then(d => Array.isArray(d) && setProviders(d)).catch(() => {});
+    fetch(`${API}/location`).then(jsonOk).then(data => {
       setStops(data.routes || []);
     }).catch(() => {});
-    fetch(`${API}/routes`).then(r => r.json()).then(data => {
+    fetch(`${API}/routes`).then(jsonOk).then(data => {
       setRoutes(data.routes || []);
     }).catch(() => {});
-    fetch(`${API}/business-model`).then(r => r.json()).then(setBusinessModel).catch(() => {});
-    fetch(`${API}/feedback`).then(r => r.json()).then(setFeedbackData).catch(() => {});
+    fetch(`${API}/business-model`).then(jsonOk).then(setBusinessModel).catch(() => {});
+    fetch(`${API}/feedback`).then(jsonOk).then(setFeedbackData).catch(() => {});
     setOrders([]);
     setMemberInfo(null);
     if (currentUser?.role !== 'customer') return;
-    fetch(API + '/orders').then(r => r.json()).then(list => {
+    fetch(API + '/orders').then(jsonOk).then(list => {
       if (Array.isArray(list)) setOrders(list);
     }).catch(() => {});
-    fetch(API + '/members/me').then(r => r.json()).then(setMemberInfo).catch(() => {});
+    fetch(API + '/members/me').then(jsonOk).then(setMemberInfo).catch(() => {});
   }, [currentUser]);
 
   useEffect(() => {
@@ -222,9 +225,9 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase();
         return (
-          item.name.toLowerCase().includes(q) ||
+          String(item.name || '').toLowerCase().includes(q) ||
           (item.macroTag || '').toLowerCase().includes(q) ||
-          item.category.toLowerCase().includes(q)
+          String(item.category || '').toLowerCase().includes(q)
         );
       }
       return true;
@@ -232,8 +235,14 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
   }, [menu, selectedProviderId, catFilter, dietFilter, searchTerm]);
 
   // Cart Calculations & Business Model Pricing
-  const allProviders = nearbyResult?.providers || [];
-  const checkoutProvider = allProviders.find(p => p.id === checkoutProviderId) || allProviders[0];
+  const allProviders = providers.length ? providers : (nearbyResult?.providers || []);
+  const availableProviders = allProviders.filter(p => p.isAvailable && p.status !== 'Offline');
+  const carriesAll = (provider, list) =>
+    Boolean(provider?.isAvailable && provider.status !== 'Offline') &&
+    list.every(entry => !entry.providerIds || entry.providerIds.includes(provider.id));
+  const compatibleProviders = cart.length ? availableProviders.filter(p => carriesAll(p, cart)) : availableProviders;
+  const checkoutProvider = allProviders.find(p => p.id === checkoutProviderId) || compatibleProviders[0] || availableProviders[0] || allProviders[0];
+  const cartCompatible = Boolean(checkoutProvider && carriesAll(checkoutProvider, cart));
   const hasActivePass = memberInfo?.status === 'active' && Date.parse(memberInfo.expiryDate || memberInfo.nextBillingDate) > Date.now() && (memberInfo.plan === 'weekly' || memberInfo.plan === 'monthly');
   const subtotal = useMemo(() => cart.reduce((sum, item) => sum + item.price * item.qty, 0), [cart]);
   const discountRate = (memberInfo?.plan === 'monthly' && hasActivePass ? 0.10 : memberInfo?.plan === 'weekly' && hasActivePass ? 0.05 : 0);
@@ -243,19 +252,42 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
   const finalTotal = Math.max(0, subtotal - discountAmount + deliveryFee);
 
   const addItem = (item) => {
-    if (item.availability === 'sold_out' || Number(item.stockCount ?? 1) <= 0) return;
-    setCart(items => {
-      const existing = items.find(entry => entry.id === item.id);
-      return existing
-        ? items.map(entry => entry.id === item.id ? { ...entry, qty: entry.qty + 1 } : entry)
-        : [...items, { ...item, qty: 1 }];
-    });
+    const stock = Number(item.stockCount ?? 0);
+    if (item.availability === 'sold_out' || stock <= 0) return;
+    const existing = cart.find(entry => entry.id === item.id);
+    if (existing && existing.qty + 1 > stock) {
+      return showNotice(`Only ${stock} of ${item.name} left in stock`);
+    }
+    const nextCart = existing
+      ? cart.map(entry => entry.id === item.id ? { ...entry, qty: entry.qty + 1 } : entry)
+      : [...cart, { ...item, qty: 1 }];
+    const preferred = selectedProviderId !== 'all'
+      ? allProviders.find(p => p.id === selectedProviderId)
+      : checkoutProvider;
+    if (!preferred || !carriesAll(preferred, nextCart)) {
+      const fallback = availableProviders.find(p => carriesAll(p, nextCart));
+      if (!fallback) {
+        return showNotice(`${item.name} is not available from ${preferred?.name || 'the selected provider'} together with your current cart.`);
+      }
+      setCheckoutProviderId(fallback.id);
+      if (fallback.activeStopName) setPickupStop(fallback.activeStopName);
+    }
+    setCart(nextCart);
     showNotice(`Added ${item.name} to cart`);
   };
 
   const updateQuantity = (id, delta) => {
     setCart(items =>
-      items.map(item => item.id === id ? { ...item, qty: item.qty + delta } : item).filter(item => item.qty > 0)
+      items.map(item => {
+        if (item.id !== id) return item;
+        const maxStock = Number(item.stockCount ?? Infinity);
+        const nextQty = item.qty + delta;
+        if (delta > 0 && nextQty > maxStock) {
+          showNotice(`Only ${maxStock} of ${item.name} left in stock`);
+          return item;
+        }
+        return { ...item, qty: nextQty };
+      }).filter(item => item.qty > 0)
     );
   };
 
@@ -310,53 +342,71 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
 
   const rateMenuItem = async (id, rating) => {
     if (!currentUser) return onOpenAuth();
-    const res = await fetch(`${API}/menu/${id}/rate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rating })
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch(`${API}/menu/${id}/rate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Could not submit rating');
+      }
       loadCoreData();
       showNotice(`Rated ${rating}★ — thank you!`);
-    }
+    } catch (e) { showNotice(e.message); }
   };
 
   const submitFeedback = async (e) => {
     e.preventDefault();
     if (!currentUser) return onOpenAuth();
     if (!fbForm.comment.trim()) return;
-    const res = await fetch(`${API}/feedback`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(fbForm)
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch(`${API}/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(fbForm)
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Could not submit feedback');
+      }
       setFbForm(f => ({ ...f, comment: '', orderId: '' }));
       loadCoreData();
       showNotice('Athlete validation feedback recorded!');
-    }
+    } catch (e2) { showNotice(e2.message); }
   };
 
   const submitRouteRequest = async (e) => {
     e.preventDefault();
     if (!currentUser) return onOpenAuth();
     if (!reqForm.hubName.trim() || !reqForm.routeName.trim()) return;
-    const res = await fetch(`${API}/route-requests`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...reqForm, athleteName: activeAthleteName })
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch(`${API}/route-requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...reqForm, athleteName: activeAthleteName })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Could not submit route request');
+      }
       setReqForm({ hubName: '', routeName: '', preferredTime: '06:00 AM - 08:00 AM' });
       loadCoreData();
       showNotice('Route stop demand submitted!');
-    }
+    } catch (e2) { showNotice(e2.message); }
   };
 
   const voteRouteRequest = async (id) => {
     if (!currentUser) return onOpenAuth();
-    await fetch(`${API}/route-requests/${id}/vote`, { method: 'POST' });
-    loadCoreData();
+    try {
+      const res = await fetch(`${API}/route-requests/${id}/vote`, { method: 'POST' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Could not vote for route request');
+      }
+      loadCoreData();
+    } catch (e) { showNotice(e.message); }
   };
 
   const cartItemCount = cart.reduce((sum, item) => sum + item.qty, 0);
@@ -398,7 +448,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
           {currentUser ? (
             <>
               {currentUser.role === 'customer' && <Inbox openOrders={() => setActiveTab('orders')} />}
-              <span className="badge badge-green">{currentUser.name.split(' ')[0]}</span>
+              <span className="badge badge-green">{currentUser.name?.split(' ')[0] || 'Athlete'}</span>
               <button className="btn btn-ghost btn-sm" onClick={onLogout}>Sign out</button>
             </>
           ) : (
@@ -871,8 +921,17 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                       <div className="form-row">
                         <div className="form-group">
                           <label className="form-label">Nutrition Provider</label>
-                          <select value={checkoutProviderId} onChange={e => setCheckoutProviderId(e.target.value)}>
-                            {allProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                          <select value={checkoutProvider?.id || checkoutProviderId} onChange={e => {
+                            const nextId = e.target.value;
+                            setCheckoutProviderId(nextId);
+                            const nextProvider = allProviders.find(p => p.id === nextId);
+                            if (nextProvider?.activeStopName) setPickupStop(nextProvider.activeStopName);
+                          }}>
+                            {(compatibleProviders.length ? compatibleProviders : allProviders).map(p => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}{!p.isAvailable || p.status === 'Offline' ? ' (Offline)' : ''}
+                              </option>
+                            ))}
                           </select>
                         </div>
                         <div className="form-group">
@@ -939,7 +998,12 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                       ) : 'Pay at collection.'}
                     </div>
                   </div>
-                  <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', padding: 14 }} disabled={placing} onClick={openOrderCheckout}>
+                  {!cartCompatible && (
+                    <div style={{ fontSize: '0.78rem', color: 'var(--red)', marginBottom: 10 }}>
+                      Selected provider is offline or does not carry all items in your cart.
+                    </div>
+                  )}
+                  <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', padding: 14 }} disabled={placing || !cartCompatible} onClick={openOrderCheckout}>
                     {currentUser ? `Order for ₹${finalTotal} · ${online ? "Pay online" : "Pay at collection"}` : 'Sign in to order'}
                   </button>
                 </div>
@@ -1016,7 +1080,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
               <div className="section-card">
                 <div className="section-card-header">
                   <div className="section-card-title">HABIT STREAKS & REFUELPASS SUBSCRIPTION</div>
-                  <span className="badge badge-orange">{memberInfo?.streakCount || 1} RUN STREAK</span>
+                  <span className="badge badge-orange">{memberInfo?.streakCount || 0} RUN STREAK</span>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: 16 }}>
                   <div style={{ padding: 12, background: 'var(--surface2)', borderRadius: 8, textAlign: 'center' }}>

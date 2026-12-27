@@ -5,8 +5,10 @@ const store = require("./store");
 async function main() {
   const [mode, file] = process.argv.slice(2);
   const data = structuredClone(require("./db.json"));
-  if (mode === "clean") {
-    for (const name of ["orders","members","partners","chatMessages","athleteFeedback","routeRequests","spoilageLogs"])
+  if (mode === "clean" || mode === "ensure") {
+    data.location = {lat:data.location.lat,lng:data.location.lng,activeStopId:data.location.activeStopId,
+      activeStopName:data.location.activeStopName,status:"Offline",lastUpdated:null};
+    for (const name of ["users","orders","members","partners","chatMessages","athleteFeedback","routeRequests","spoilageLogs"])
       data[name] = [];
     for (const item of data.menuItems) Object.assign(item,{stockCount:0,availability:"sold_out",rating:0,reviewCount:0});
     for (const p of data.providers) Object.assign(p,{isAvailable:false,status:"Offline",rating:0,reviewCount:0});
@@ -29,7 +31,7 @@ async function main() {
   } else if (mode !== "demo" || process.env.NODE_ENV === "production") {
     throw Error("Choose clean, import <SQLite file>, or demo (development only)");
   }
-  await store.initialize(data);
-  console.log("Initialized PostgreSQL", {orders:data.orders.length,products:data.menuItems.length,accounts:data.users.length});
+  await store.initialize(data, mode === "ensure");
+  console.log("PostgreSQL initialization check completed", {mode});
 }
 main().catch(e => {console.error("Initialization failed",e.code || e.message.split("\n")[0]);process.exitCode=1;}).finally(store.close);

@@ -702,9 +702,17 @@
 }
 
 .athlete-toast {
+  position: fixed;
+  top: 76px;
+  right: 16px;
+  z-index: 1500;
+  max-width: min(420px, calc(100vw - 32px));
   padding: 12px 16px;
   border-radius: var(--radius-sm);
-  margin-bottom: 16px;
+  background: var(--surface);
+  border: 1px solid var(--green);
+  color: var(--green);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   font-size: 0.85rem;
   font-weight: 600;
 }

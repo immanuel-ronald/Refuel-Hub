@@ -16,9 +16,10 @@ export default function Analytics({ onNavigate }) {
   const [commissionPct, setCommissionPct] = useState(12);
 
   useEffect(() => {
+    const jsonOk = r => r.ok ? r.json() : Promise.reject();
     Promise.all([
-      fetch(`${API}/analytics`).then(r => r.json()),
-      fetch(`${API}/feedback`).then(r => r.json())
+      fetch(`${API}/analytics`).then(jsonOk),
+      fetch(`${API}/feedback`).then(jsonOk)
     ])
       .then(([analyticsRes, fbRes]) => {
         setData(analyticsRes);

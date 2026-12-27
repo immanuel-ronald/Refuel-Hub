@@ -10,8 +10,8 @@ export default function VendorChat() {
 
   const fetchMessages = () => {
     fetch(`${API}/chat`)
-      .then(r => r.json())
-      .then(setMessages)
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(d => Array.isArray(d) && setMessages(d))
       .catch(() => {});
   };
 
@@ -29,7 +29,7 @@ export default function VendorChat() {
     e.preventDefault();
     if (!text.trim()) return;
 
-    await fetch(`${API}/chat`, {
+    const res = await fetch(`${API}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -38,6 +38,10 @@ export default function VendorChat() {
         text: text.trim()
       })
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Could not send message');
+    }
 
     setText('');
     fetchMessages();
@@ -98,7 +102,7 @@ export default function VendorChat() {
           background: 'var(--bg)'
         }}>
           {messages.map((m) => {
-            const isVendor = m.sender === 'vendor';
+            const isVendor = m.sender === 'vendor' || m.sender === 'admin';
             return (
               <div
                 key={m.id}

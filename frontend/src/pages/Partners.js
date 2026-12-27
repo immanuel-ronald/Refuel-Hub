@@ -26,15 +26,16 @@ export default function Partners({ initialFilter }) {
   });
 
   const fetchPartners = () => {
-    fetch(`${API}/partners`).then(r => r.json()).then(setPartners).catch(() => {});
+    fetch(`${API}/partners`).then(r => r.ok ? r.json() : Promise.reject()).then(d => Array.isArray(d) && setPartners(d)).catch(() => {});
   };
 
   useEffect(() => { fetchPartners(); }, []);
 
   const filtered = partners.filter(p => {
-    const matchesSearch = p.name.toLowerCase().includes(search.toLowerCase()) ||
-      (p.contactPerson || '').toLowerCase().includes(search.toLowerCase()) ||
-      (p.type || '').toLowerCase().includes(search.toLowerCase());
+    const q = search.toLowerCase();
+    const matchesSearch = (p.name || '').toLowerCase().includes(q) ||
+      (p.contactPerson || '').toLowerCase().includes(q) ||
+      (p.type || '').toLowerCase().includes(q);
     
     if (typeFilter === 'all') return matchesSearch;
     return matchesSearch && p.type === typeFilter;
@@ -61,18 +62,20 @@ export default function Partners({ initialFilter }) {
 
   const submit = async () => {
     if (!form.name || !form.phone) return alert('Name and phone are required.');
-    if (editPartner) {
-      await fetch(`${API}/partners/${editPartner.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form)
-      });
-    } else {
-      await fetch(`${API}/partners`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form)
-      });
+    const res = editPartner
+      ? await fetch(`${API}/partners/${editPartner.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(form)
+        })
+      : await fetch(`${API}/partners`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(form)
+        });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Could not save partner');
     }
     setShowModal(false);
     fetchPartners();
@@ -80,7 +83,11 @@ export default function Partners({ initialFilter }) {
 
   const deletePartner = async (id) => {
     if (!window.confirm('Remove this partner record?')) return;
-    await fetch(`${API}/partners/${id}`, { method: 'DELETE' });
+    const res = await fetch(`${API}/partners/${id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Could not delete partner');
+    }
     fetchPartners();
   };
 
@@ -182,8 +189,8 @@ export default function Partners({ initialFilter }) {
                     <div style={{ fontFamily: 'Space Mono, monospace', fontSize: '0.72rem', color: 'var(--text-muted)' }}>{p.email}</div>
                   </div>
                   <div className="contact-actions" style={{ gap: '6px' }}>
-                    <a className="contact-btn contact-call" href={`tel:${p.phone}`} title="Call partner">📞</a>
-                    <a className="contact-btn contact-wa" href={`https://wa.me/91${p.phone}`} target="_blank" rel="noreferrer" title="WhatsApp partner">💬</a>
+                    {p.phone && <a className="contact-btn contact-call" href={`tel:${p.phone}`} title="Call partner">📞</a>}
+                    {p.phone && <a className="contact-btn contact-wa" href={`https://wa.me/91${p.phone}`} target="_blank" rel="noreferrer" title="WhatsApp partner">💬</a>}
                     {p.email && (
                       <a className="contact-btn contact-email" href={`mailto:${p.email}`} title="Email partner">✉️</a>
                     )}

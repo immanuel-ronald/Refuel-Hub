@@ -9,7 +9,7 @@ export default function Members({ autoOpenModal, resetModalFlag, initialFilter }
   const [form, setForm] = useState({ name: '', phone: '', email: '', plan: 'monthly', preferredStop: 'Cubbon Park Main Gate' });
 
   const fetchMembers = () => {
-    fetch(`${API}/members`).then(r => r.json()).then(setMembers).catch(() => {});
+    fetch(`${API}/members`).then(r => r.ok ? r.json() : Promise.reject()).then(d => Array.isArray(d) && setMembers(d)).catch(() => {});
   };
 
   useEffect(() => { fetchMembers(); }, []);
@@ -26,9 +26,11 @@ export default function Members({ autoOpenModal, resetModalFlag, initialFilter }
   }, [autoOpenModal, resetModalFlag]);
 
   const filtered = members.filter(m => {
-    const matchesSearch = m.name.toLowerCase().includes(search.toLowerCase()) ||
+    const q = search.toLowerCase();
+    const matchesSearch = (m.name || '').toLowerCase().includes(q) ||
       (m.phone || '').includes(search) ||
-      (m.email || '').toLowerCase().includes(search.toLowerCase());
+      (m.email || '').toLowerCase().includes(q) ||
+      (m.referralCode || '').toLowerCase().includes(q);
     
     if (planFilter === 'all') return matchesSearch;
     if (planFilter === 'active') return matchesSearch && m.status === 'active';
@@ -39,33 +41,49 @@ export default function Members({ autoOpenModal, resetModalFlag, initialFilter }
 
   const submit = async () => {
     if (!form.name || !form.phone) return alert('Name and phone are required.');
-    await fetch(`${API}/members`, {
+    const res = await fetch(`${API}/members`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(form)
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Could not add member');
+    }
     setShowModal(false);
     setForm({ name: '', phone: '', email: '', plan: 'monthly', preferredStop: 'Cubbon Park Main Gate' });
     fetchMembers();
   };
 
   const incrementStreak = async (id) => {
-    await fetch(`${API}/members/${id}/streak`, { method: 'POST' });
+    const res = await fetch(`${API}/members/${id}/streak`, { method: 'POST' });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Could not update streak');
+    }
     fetchMembers();
   };
 
   const toggleStatus = async (id, current) => {
-    await fetch(`${API}/members/${id}`, {
+    const res = await fetch(`${API}/members/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: current === 'active' ? 'inactive' : 'active' })
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Could not update status');
+    }
     fetchMembers();
   };
 
   const deleteMember = async (id) => {
     if (!window.confirm('Remove this member?')) return;
-    await fetch(`${API}/members/${id}`, { method: 'DELETE' });
+    const res = await fetch(`${API}/members/${id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return alert(err.error || 'Could not remove member');
+    }
     fetchMembers();
   };
 
@@ -179,7 +197,7 @@ export default function Members({ autoOpenModal, resetModalFlag, initialFilter }
                   <td>
                     <div>{planBadge(m.plan)}</div>
                     <div style={{ fontFamily: 'Space Mono, monospace', fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                      Next Bill: {m.nextBillingDate || '2026-09-15'}
+                      Next Bill: {m.nextBillingDate || '—'}
                     </div>
                   </td>
                   <td>
