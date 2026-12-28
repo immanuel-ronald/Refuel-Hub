@@ -19,6 +19,7 @@ async function main() {
       const tables = {users:"users",routeStops:"route_stops",providers:"providers",athleteRoutes:"athlete_routes",
         menuItems:"menu_items",orders:"orders",members:"members",partners:"partners",chatMessages:"chat_messages",
         spoilageLogs:"spoilage_logs",athleteFeedback:"feedback",routeRequests:"route_requests",badges:"badges",checkins:"checkins"};
+      if (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='pilot'").get()) tables.pilot="pilot";
       data.location = JSON.parse(db.prepare("SELECT data FROM location WHERE id=1").get().data);
       for (const [name,table] of Object.entries(tables))
         data[name] = db.prepare("SELECT data FROM " + table + " ORDER BY rowid").all().map(row => JSON.parse(row.data));

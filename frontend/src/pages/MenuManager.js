@@ -17,16 +17,8 @@ export default function MenuManager() {
     name: '',
     price: 179,
     category: 'Protein Options & Shakes',
-    macroTag: '25g Whey Isolate',
-    calories: 280,
-    protein: '25g',
-    carbs: '24g',
-    fat: '6g',
-    prepTime: '2 min',
-    stockCount: 20,
-    icon: '🥤',
-    dietaryTags: ['High-Protein', 'Vegetarian'],
-    providerIds: ['prov-truck-1']
+    calories: '', protein: '', carbs: '', fat: '', prepTime: '',
+    stockCount: 0, dietaryTags: [], providerIds: ['']
   });
 
   const loadData = () => {
@@ -67,7 +59,7 @@ export default function MenuManager() {
       return;
     }
     setShowModal(false);
-    setForm(f => ({ ...f, name: '' }));
+    setForm(f => ({ ...f, name: '', calories:'', protein:'', carbs:'', fat:'', prepTime:'', stockCount:0 }));
     loadData();
   };
 
@@ -208,7 +200,7 @@ export default function MenuManager() {
               <div className="form-row">
                 <div className="form-group">
                   <label className="form-label">Calories</label>
-                  <input type="number" value={form.calories} onChange={e => setForm(f => ({ ...f, calories: Number(e.target.value) }))} />
+                  <input type="number" min="0" value={form.calories} onChange={e => setForm(f => ({ ...f, calories: e.target.value }))} />
                 </div>
                 <div className="form-group">
                   <label className="form-label">Initial Stock</label>
@@ -216,8 +208,14 @@ export default function MenuManager() {
                 </div>
               </div>
               <div className="form-group">
+                <div className="form-row">
+                  {['carbs','fat','prepTime'].map(k=><label key={k} className="form-label">{k==='prepTime'?'Prep time':k}
+                    <input value={form[k]} placeholder="Include units" onChange={e=>setForm(f=>({...f,[k]:e.target.value}))} />
+                  </label>)}
+                </div>
                 <label className="form-label">Primary Provider</label>
-                <select value={form.providerIds[0]} onChange={e => setForm(f => ({ ...f, providerIds: [e.target.value] }))}>
+                <select required value={form.providerIds[0]} onChange={e => setForm(f => ({ ...f, providerIds: [e.target.value] }))}>
+                  <option disabled value="">Choose provider…</option>
                   {providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
               </div>

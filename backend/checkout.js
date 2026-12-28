@@ -238,6 +238,7 @@ function install(app) {
     cancel(o,menu,req.user.id);
   })));
   app.post("/api/orders/:id/collect",endpoint(req => change(req,o => {
+    if (o.pilotId && !["ready","completed"].includes(o.status)) fail(409,"Mark the pickup ready before recording payment");
     if (o.online || o.status === "cancelled") fail(409,"Cannot collect this payment");
     if (o.paymentStatus === "paid") return;
     o.paymentStatus = "paid";

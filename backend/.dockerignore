@@ -14,4 +14,5 @@
 !prisma/
 !prisma/**
 !operations.js
+!pilot.js
 !runtime.js

@@ -230,3 +230,11 @@ The backend tests use a temporary SQLite database and do not modify the demo dat
 - Connect weather and cold-chain sensors
 - Expand CI coverage with browser checkout and access control tests
 - Rehearse the managed deployment and recovery procedure on staging
+
+## Bengaluru market pilot
+
+Open **Pilot & launch** as an admin. Review the [Phase 5 field guide](PHASE5.md) before publishing any window. Customers can visit `/athlete?tab=pilot` for the current notice, reservations and support. Prospective vendors can apply at `/athlete?tab=pass`. Pilot results count tagged orders only. The regular storefront remains independent.
+
+## Local release rehearsal
+
+Run `npm run rehearse` for the backend suite, frontend production build, mobile Chrome check, clean PostgreSQL pilot, backup comparison and production-mode smoke test. See [Phase 6](PHASE6.md) for prerequisites, expected synthetic totals and field release checks.

@@ -32,6 +32,17 @@ jobs:
           npm run db:migrate
           npm run db:init -- demo
           TEST_DATABASE_URL="$DATABASE_URL" node --test tests/transactions.test.js
+          TEST_DATABASE_URL="$DATABASE_URL" node --test tests/pilot.test.js
+      - name: Rehearse a clean pilot with independent vendor and customer accounts
+        working-directory: backend
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          DATABASE_URL: postgresql://postgres:ephemeral_ci_only@127.0.0.1:5432/refuel_rehearsal
+        run: |
+          docker exec "$PG_CONTAINER" createdb -U postgres refuel_rehearsal
+          npm run db:migrate
+          npm run db:init -- ensure
+          REHEARSAL_DATABASE_URL="$DATABASE_URL" node --test tests/rehearsal.test.js
       - name: Rehearse backup and restore with PostgreSQL 17
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

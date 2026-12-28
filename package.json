@@ -8,6 +8,7 @@
     "start:frontend": "cd frontend && npm start",
     "build:frontend": "cd frontend && npm run build",
     "test:backend": "cd backend && npm test",
+    "rehearse": "node infra/rehearse.js --full",
     "demo": "cd frontend && npm run build && cd ../backend && npm start"
   }
 }

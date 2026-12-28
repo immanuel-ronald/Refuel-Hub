@@ -11,7 +11,7 @@ const tables = ["users", "providers", "menuItems", "orders"];
 const plain = value => JSON.parse(JSON.stringify(value));
 
 async function load(tx, keys) {
-  const state = {};
+  const state = keys.includes("pilot") ? {pilot:[]} : {};
   const extra = keys.filter(key => !tables.includes(key));
   if (extra.length) {
     for (const row of await tx.collection.findMany({ where: { name: { in: extra } } })) state[row.name] = row.data;

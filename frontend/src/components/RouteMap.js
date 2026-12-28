@@ -1,3 +1,4 @@
+import streetTiles from './streetTiles';
 import { mapText } from '../config';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -61,9 +62,12 @@ export default function RouteMap({
       const centerLat = origin?.lat || providers[0]?.lat || 12.9757;
       const centerLng = origin?.lng || providers[0]?.lng || 77.5929;
       const map = window.L.map(mapRef.current).setView([centerLat, centerLng], 12);
-      window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors'
-      }).addTo(map);
+      const tiles = streetTiles(map);
+      tiles.once('load', () => {
+        if (leafletRef.current === map && !tiles.getContainer()?.querySelector('.leaflet-tile-loaded')) {
+          setViewMode('corridor');
+        }
+      });
       leafletRef.current = map;
       layerGroupRef.current = window.L.layerGroup().addTo(map);
     }
@@ -148,7 +152,7 @@ export default function RouteMap({
     .join(' ');
 
   return (
-    <div style={{ position: 'relative', borderRadius: 'var(--radius)', overflow: 'hidden', border: '1px solid var(--border)', background: '#0b1524' }}>
+    <div style={{ position: 'relative', isolation: 'isolate', borderRadius: 'var(--radius)', overflow: 'hidden', border: '1px solid var(--border)', background: '#0b1524' }}>
       <div style={{
         position: 'absolute',
         top: 10,

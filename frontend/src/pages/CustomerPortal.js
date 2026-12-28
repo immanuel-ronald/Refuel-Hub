@@ -1,3 +1,4 @@
+import { Pilot } from './Launch';
 import { Fleet, PickupPass, call } from '../components/Operations';
 import { Inbox, VendorApplication } from '../components/Community';
 import { attemptKey, orderAction, payOnline } from "../checkout";
@@ -24,8 +25,12 @@ const HUB_PRESETS = [
   { label: 'Lalbagh West Gate', lat: 12.9494, lng: 77.5847 }
 ];
 
+
 export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth, onLogout }) {
-  const [activeTab, setActiveTab] = useState(new URLSearchParams(window.location.search).get('tab') === 'orders' ? 'orders' : 'discover');
+  const [activeTab, setActiveTab] = useState(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    return ['pilot','pass','orders'].includes(tab) ? tab : 'discover';
+  });
   const [discoveryMode, setDiscoveryMode] = useState('route'); // 'route' | 'nearby'
 
   // Core data
@@ -465,6 +470,9 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
       )}
 
       <main className="athlete-main">
+        {activeTab === 'pilot' ? <Pilot key={currentUser?.id || 'guest'} user={currentUser} login={onOpenAuth}
+          done={() => { loadCoreData(); setActiveTab('orders'); }} /> :
+          <button className="btn btn-ghost btn-sm" onClick={() => setActiveTab('pilot')}>Bengaluru pilot · Offers & support</button>}
         {/* TAB 1: DISCOVER & ROUTE MATCH */}
         {activeTab === 'discover' && (
           <div>
@@ -749,7 +757,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
               <div>
                 <h1 className="page-title">SPORTS NUTRITION <span>CATALOGUE</span></h1>
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)', fontFamily: 'Space Mono, monospace' }}>
-                  Meals, high-protein shakes, electrolyte hydration & recovery snacks with full macro transparency
+                  Meals, high-protein shakes, electrolyte hydration & recovery snacks with seller-supplied nutrition details
                 </div>
               </div>
               {cartItemCount > 0 && (
@@ -810,12 +818,12 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                       </div>
                       <h3 style={{ fontSize: '1.02rem', marginBottom: 6 }}>{item.name}</h3>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
-                        <span className="badge badge-orange">{item.protein} Protein</span>
-                        <span className="badge badge-blue">{item.calories} kcal</span>
-                        <span className="badge badge-green">{item.carbs} Carbs</span>
+                        {item.protein && <span className="badge badge-orange">{item.protein} Protein</span>}
+                        {item.calories != null && <span className="badge badge-blue">{item.calories} kcal</span>}
+                        {item.carbs && <span className="badge badge-green">{item.carbs} Carbs</span>}
                       </div>
                       <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginBottom: 10 }}>
-                        {(item.dietaryTags || []).join(' · ')} · Prep: {item.prepTime}
+                        {[...(item.dietaryTags || []),item.prepTime && 'Prep time '+item.prepTime].filter(Boolean).join(' · ')}
                       </div>
                     </div>
 
@@ -826,14 +834,11 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                             ₹{item.price}
                           </div>
                           <div style={{ fontSize: '0.72rem', color: 'var(--yellow)' }}>
-                            ★ {item.rating} ({item.reviewCount})
-                            <button
-                              type="button"
-                              onClick={() => rateMenuItem(item.id, 5)}
-                              style={{ marginLeft: 6, background: 'transparent', border: 0, color: 'var(--text-dim)', textDecoration: 'underline', fontSize: '0.68rem' }}
-                            >
-                              +5★
-                            </button>
+                            {item.reviewCount ? '★ '+item.rating+' ('+item.reviewCount+')' : 'No ratings yet'}
+                            <select aria-label={'Rate '+item.name+' after pickup'} value="" onChange={e=>rateMenuItem(item.id, Number(e.target.value))}>
+                              <option value="" disabled>Rate after pickup</option>
+                              {[1,2,3,4,5].map(n=><option key={n} value={n}>{n} ★</option>)}
+                            </select>
                           </div>
                         </div>
                         <button
@@ -881,7 +886,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                       <div key={item.id} className="customer-cart-row">
                         <div>
                           <strong>{item.icon} {item.name}</strong>
-                          <small>₹{item.price} each · {item.protein} protein</small>
+                          <small>₹{item.price} each{item.protein && ' · '+item.protein+' protein'}</small>
                         </div>
                         <div className="customer-quantity">
                           <button onClick={() => updateQuantity(item.id, -1)}>-</button>
@@ -1042,7 +1047,7 @@ export default function CustomerPortal({ onBack, onHome, currentUser, onOpenAuth
                       {o.status === 'ready' && <PickupPass order={o} />}
                       <div style={{ fontWeight: 600, marginBottom: 4 }}>{(o.items || []).join(', ')}</div>
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginBottom: 8 }}>
-                        {o.providerName || 'RefuelHub Truck'} · {o.fulfillmentMode === 'route_handoff' ? 'Route Handoff' : 'Hub Pickup'} at <strong>{o.pickupStop}</strong> ({o.pickupTime})
+                        {o.providerName || 'RefuelHub Truck'} · {o.fulfillmentMode === 'route_handoff' ? 'Route Handoff' : 'Hub Pickup'} at <strong>{o.pickupStop}</strong> ({o.pilotId && o.date+' · '}{o.pickupTime})
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: 8 }}>
                         <span style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '1.3rem', color: 'var(--green)' }}>₹{o.total}</span>

@@ -323,7 +323,7 @@ export default function Orders({ providerId, autoOpenModal, resetModalFlag }) {
                       {o.userId && o.status === 'ready' && o.paymentStatus === 'paid' &&
                         <button className="btn btn-primary btn-sm" onClick={() => setScan(o)}>Verify pickup</button>}
                       <div>{o.paymentStatus?.replaceAll('_', ' ')}</div>
-                      {!o.online && o.paymentStatus === 'unpaid' && o.status !== 'cancelled' &&
+                      {!o.online && (!o.pilotId || o.status === 'ready') && o.paymentStatus === 'unpaid' && o.status !== 'cancelled' &&
                         <button className="btn btn-primary btn-sm" onClick={() => settlement(o, 'collect')}>Record payment</button>}
                       {!providerId && ['refund_due', 'refund_pending'].includes(o.paymentStatus) &&
                         <button className="btn btn-danger btn-sm" onClick={() => settlement(o, 'refund')}>{o.paymentStatus === 'refund_due' ? 'Full refund' : 'Check refund'}</button>}

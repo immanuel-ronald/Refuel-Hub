@@ -16,7 +16,10 @@ import { API, apiFetch as fetch } from './config';
 import './styles/app.css';
 import './styles/operations.css';
 
+import { Launch } from './pages/Launch';
+
 const NAV = [
+  { id: 'launch', label: 'Pilot & launch', icon: '◎' },
   { id: 'dashboard', label: 'Vendor Dashboard', icon: '⚡' },
   { id: 'inventory', label: 'Menu & Availability', icon: '📦' },
   { id: 'orders', label: 'Orders & Pre-Orders', icon: '📋' },
@@ -96,10 +99,10 @@ export default function App() {
     }
   };
 
-  const openAthletePortal = () => {
+  const openAthletePortal = tab => {
     setShowLanding(false);
     setShowCustomerPortal(true);
-    window.history.pushState({}, '', '/athlete');
+    window.history.pushState({}, '', '/athlete' + (['pilot','pass'].includes(tab) ? '?tab='+tab : ''));
   };
 
   const openVendorConsole = () => {
@@ -129,6 +132,7 @@ export default function App() {
     orders: <Orders autoOpenModal={autoOpenOrderModal} resetModalFlag={() => setAutoOpenOrderModal(false)} onNavigate={navigateTo} />,
     members: <Members autoOpenModal={autoOpenMemberModal} resetModalFlag={() => setAutoOpenMemberModal(false)} initialFilter={initialFilter} onNavigate={navigateTo} />,
     partners: <Partners initialFilter={initialFilter} onNavigate={navigateTo} />,
+    launch: <Launch />,
     applications: <Reviews />,
     analytics: <Analytics onNavigate={navigateTo} />,
     chat: <VendorChat />

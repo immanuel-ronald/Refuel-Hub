@@ -97,3 +97,10 @@
 .ops-assign summary { cursor: pointer; color: var(--orange); }
 .ops-assign label { display: flex; align-items: center; gap: 8px; min-height: 44px; white-space: normal; }
 .ops-assign input { width: 18px; height: 18px; }
+
+.launch-panel { min-width: 0; margin: 0; padding: 0; border: none; }
+.launch-panel .section-card { padding: 20px; }
+.launch-panel summary { cursor: pointer; padding: 12px 0; }
+.launch-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 14px; }
+.launch-panel :is(input,select,textarea) { background: var(--bg-card,#151b25); color: inherit; border: 1px solid var(--border); border-radius: 8px; padding: 10px; min-width: 0; font: inherit; }
+.launch-panel button { white-space: normal; }

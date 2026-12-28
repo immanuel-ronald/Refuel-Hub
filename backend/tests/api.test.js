@@ -275,13 +275,13 @@ test("simulated subscriptions are blocked, athlete feedback, and route demand ar
     body: JSON.stringify({
       athleteName: "Demo Validation Athlete",
       rating: 5,
-      comment: "This feedback is linked to my completed order.",
+      comment: "This order is still pending.",
       orderId: verifiedOrder.id
     })
   });
   assert.equal(verifiedFeedbackRes.status, 201);
   const verifiedFeedback = await verifiedFeedbackRes.json();
-  assert.equal(verifiedFeedback.verifiedOrder, true);
+  assert.equal(verifiedFeedback.verifiedOrder, false, "A pending order is not a verified pickup");
   assert.equal(verifiedFeedback.orderId, verifiedOrder.id);
 
   const routeRes = await request(`${baseUrl}/api/route-requests`, {

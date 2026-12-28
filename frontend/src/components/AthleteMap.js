@@ -1,3 +1,4 @@
+import streetTiles from './streetTiles';
 import { mapText } from '../config';
 import React, { useEffect, useRef } from 'react';
 
@@ -23,9 +24,7 @@ export default function AthleteMap({
           : [12.9757, 77.5929];
 
       mapRef.current = window.L.map(containerRef.current).setView(center, 13);
-      window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors'
-      }).addTo(mapRef.current);
+      streetTiles(mapRef.current);
       layerGroupRef.current = window.L.layerGroup().addTo(mapRef.current);
     }
 

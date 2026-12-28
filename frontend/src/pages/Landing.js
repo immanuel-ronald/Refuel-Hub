@@ -5,7 +5,7 @@ export default function Landing({ onOpenCustomer, onOpenCrew, onOpenAuth }) {
   const [stats, setStats] = useState(null);
 
   useEffect(() => {
-    fetch(`${API}/stats`)
+    fetch(`${API}/pilot`)
       .then(r => r.json())
       .then(setStats)
       .catch(() => {});
@@ -34,32 +34,32 @@ export default function Landing({ onOpenCustomer, onOpenCrew, onOpenAuth }) {
             Discover nearby nutrition providers, match mobile fuel stops along your running or cycling route, and pre-order recovery meals, protein shakes, and electrolytes without detouring.
           </p>
           <div className="landing-hero-actions">
-            <button className="landing-primary-button landing-primary-large" onClick={onOpenCustomer}>
-              Launch Athlete Portal
+            <button className="landing-primary-button landing-primary-large" onClick={() => onOpenCustomer('pilot')}>
+              Explore the Bengaluru pilot
             </button>
-            <button className="landing-secondary-button landing-primary-large" onClick={onOpenCrew}>
-              Launch Vendor Console
+            <button className="landing-secondary-button landing-primary-large" onClick={() => onOpenCustomer('pass')}>
+              Apply as a vendor
             </button>
           </div>
           <div className="landing-proof">
-            <div><strong>{stats?.totalProviders || 4}</strong><span>active nutrition hubs</span></div>
-            <div><strong>{stats?.avgFeedbackRating ? `${stats.avgFeedbackRating}★` : '—'}</strong><span>demo feedback rating</span></div>
-            <div><strong>&lt;4°C</strong><span>cold-chain guarantee</span></div>
+            <div><strong>{stats?.sessions?.length ?? '—'}</strong><span>published windows</span></div>
+            <div><strong>1</strong><span>item per window</span></div>
+            <div><strong>₹0</strong><span>pilot pickup fee</span></div>
           </div>
         </div>
         <div className="landing-hero-visual" aria-label="Refuel Hub mobile service illustration">
           <div className="landing-route-card">
             <div className="landing-route-top">
-              <span>LIVE HUB</span>
-              <strong><i /> {stats?.activeLocation || 'Cubbon Park Main Gate'}</strong>
+              <span>PILOT</span>
+              <strong><i /> Bengaluru</strong>
             </div>
             <div className="landing-truck">
               <div className="landing-truck-cabin">RH</div>
               <div className="landing-truck-body"><span>REFUEL</span><b>HUB</b></div>
             </div>
             <div className="landing-route-footer">
-              <span>{stats?.availableProviders || 4} providers online</span>
-              <b>{stats?.fridgeTemperature || '3.8°C'} Cold Chain</b>
+              <span>Reserve before pickup</span>
+              <b>Pay on collection</b>
             </div>
           </div>
         </div>
@@ -69,7 +69,7 @@ export default function Landing({ onOpenCustomer, onOpenCrew, onOpenAuth }) {
         <div className="landing-section-heading">
           <p>HOW IT WORKS</p>
           <h2>A refuel stop without the detour.</h2>
-          <span>Location discovery, route matching, and zero-wait pickup.</span>
+          <span>Location discovery, route matching, and scheduled pickup.</span>
         </div>
         <div className="landing-step-grid">
           <article>
@@ -87,8 +87,8 @@ export default function Landing({ onOpenCustomer, onOpenCrew, onOpenAuth }) {
           <article>
             <span className="landing-step-number">03</span>
             <div className="landing-step-icon">PASS</div>
-            <h3>Track, collect & earn streaks</h3>
-            <p>Track order status, unlock RefuelPass perks, and submit post-session feedback that can be linked to your order.</p>
+            <h3>Track and collect</h3>
+            <p>Track order status, show your pickup code, and submit post-session feedback that can be linked to your order.</p>
           </article>
         </div>
       </section>
@@ -113,7 +113,7 @@ export default function Landing({ onOpenCustomer, onOpenCrew, onOpenAuth }) {
           <ul>
             <li>Nearby provider discovery & route matching</li>
             <li>Meals, protein shakes, hydration & recovery snacks</li>
-            <li>RefuelPass subscriptions & verified feedback</li>
+            <li>Scheduled pilot offers & order feedback</li>
           </ul>
           <button className="landing-secondary-button" onClick={onOpenCustomer}>Open Athlete Portal</button>
         </div>
@@ -122,7 +122,7 @@ export default function Landing({ onOpenCustomer, onOpenCrew, onOpenAuth }) {
           <h2>One console. Every moving part.</h2>
           <ul>
             <li>Order pipeline, stock & stop availability</li>
-            <li>Commission, delivery fee & subscription earnings</li>
+            <li>Order value and commission tracking</li>
             <li>Athlete validation & 12-month financial projections</li>
           </ul>
           <button className="landing-secondary-button" onClick={onOpenCrew}>Open Vendor Console</button>
@@ -135,6 +135,7 @@ export default function Landing({ onOpenCustomer, onOpenCrew, onOpenAuth }) {
         <div>
           <button onClick={onOpenCustomer}>Athlete portal</button>
           <button onClick={onOpenCrew}>Vendor console</button>
+          <button onClick={() => onOpenCustomer('pilot')}>Pilot terms, privacy & support</button>
           <button onClick={onOpenAuth}>Sign in</button>
         </div>
       </footer>

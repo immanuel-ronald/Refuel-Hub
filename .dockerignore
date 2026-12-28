@@ -19,6 +19,7 @@ backend/**
 !backend/store.js
 !backend/checkout.js
 !backend/operations.js
+!backend/pilot.js
 !backend/initialize.js
 !backend/geo.js
 !backend/db.js

@@ -87,6 +87,30 @@ async function run() {
     await button.click();
     await fits(user,label);
   }
+  await admin.locator(".sidebar-nav").getByText("Pilot & launch").click();
+  await admin.getByText("Compliance",{exact:true}).click();
+  for (const [field,value] of Object.entries({operator:"Example",address:"Test",officer:"Test",phone:"1234567890",
+    email:"help@example.test",notice:"Test only"})) await admin.locator("[name="+field+"]").fill(value);
+  await admin.getByText("Publish notice and pause windows").click();
+  await admin.getByText("Saved",{exact:true}).waitFor();
+  await fits(admin,"pilot compliance");
+  await send(admin,"launch",{action:"schedule",providerId:"prov-truck-1",productId:1,price:69,
+    site:"Test site",capacity:1,cost:3,fixed:10,day:"2099-01-01",start:"08:00",end:"09:00",
+    seller:"Fixture",licence:"12345678901234",food:"Test"});
+  await admin.getByText("Refresh",{exact:true}).click();
+  await admin.getByText("Results",{exact:true}).click();
+  await admin.locator("[name=evidence]").fill("Private review");
+  await admin.locator("[name=reviewed]").check();
+  await admin.getByText("Publish window",{exact:true}).click();
+  await admin.getByText("Pause reservations").waitFor();
+  await user.goto(origin+"/athlete?tab=pilot");
+  await user.locator("[name=source]").selectOption("Club");
+  await user.locator("[name=accept]").check();
+  await user.getByText("Join the pilot",{exact:true}).click();
+  await fits(user,"pilot enrolment");
+  await user.getByText(/Reserve for/).click();
+  await user.locator(".athlete-mobile-nav button.active").filter({hasText:"Orders"}).waitFor();
+  await user.locator(".athlete-mobile-nav button").last().click();
   await user.getByText("Become a vendor").waitFor();
   await user.locator('[name=business]').fill("Mobile Kitchen");
   await user.locator('[name=phone]').fill("9876543210");

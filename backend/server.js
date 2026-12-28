@@ -36,6 +36,8 @@ checkout.installWebhook(app);
 installSecurity(app, store);
 checkout.install(app);
 operations.install(app);
+const pilot = require("./pilot");
+pilot.install(app);
 
 // Run synchronous domain handlers against a private transaction snapshot.
 // Return a response only after the database has committed successfully.
@@ -529,12 +531,16 @@ app.get("/api/menu", endpoint(["menuItems"], (req, res, state) => {
   res.json(result);
 }));
 
-app.post("/api/menu", endpoint(["menuItems"], (req, res, state) => {
+app.post("/api/menu", endpoint(["menuItems","providers"], (req, res, state) => {
   const { menuItems } = state;
   const { name, price, category, calories, protein, carbs, fat, macroTag, dietaryTags, prepTime, providerIds, icon, stockCount } = req.body;
   if (typeof name !== "string" || !name.trim() || Number(price) > 100000 || !Number.isSafeInteger(Number(price)) || Number(price) <= 0) {
     return res.status(400).json({ error: "Item name and valid price are required" });
   }
+  if (!Array.isArray(providerIds) || !providerIds.length || providerIds.some(id=>!state.providers.some(p=>p.id===id)))
+    return res.status(400).json({error:"Select a listed provider"});
+  if (calories != null && calories !== "" && (!Number.isFinite(Number(calories)) || Number(calories)<0))
+    return res.status(400).json({error:"Check calories"});
   const nextId = menuItems.reduce((max, i) => Math.max(max, Number(i.id) || 0), 0) + 1;
   const parsedStock = stockCount === undefined ? 20 : Number(stockCount);
   if (!Number.isSafeInteger(parsedStock) || parsedStock < 0) {
@@ -546,19 +552,19 @@ app.post("/api/menu", endpoint(["menuItems"], (req, res, state) => {
     name: name.trim(),
     price: Number(price),
     category: category || "Protein Options & Shakes",
-    macroTag: macroTag || "Athlete Fuel",
-    dietaryTags: Array.isArray(dietaryTags) ? dietaryTags : ["High-Protein"],
-    calories: Number(calories) || 250,
-    protein: protein || "20g",
-    carbs: carbs || "25g",
-    fat: fat || "6g",
-    rating: 4.8,
-    reviewCount: 1,
-    prepTime: prepTime || "2 min",
+    macroTag: macroTag || "",
+    dietaryTags: Array.isArray(dietaryTags) ? dietaryTags : [],
+    calories: calories == null || calories === "" ? null : Number(calories),
+    protein: protein || "",
+    carbs: carbs || "",
+    fat: fat || "",
+    rating: 0,
+    reviewCount: 0,
+    prepTime: prepTime || "",
     popular: false,
     stockCount: parsedStock,
     availability: parsedStock === 0 ? "sold_out" : "available",
-    providerIds: Array.isArray(providerIds) && providerIds.length > 0 ? providerIds : ["prov-truck-1"]
+    providerIds
   };
   menuItems.push(item);
   res.status(201).json(item);
@@ -590,7 +596,7 @@ app.patch("/api/menu/:id", endpoint(["menuItems"], (req, res, state) => {
   res.json(menuItems[index]);
 }));
 
-app.post("/api/menu/:id/rate", endpoint(["menuItems"], (req, res, state) => {
+app.post("/api/menu/:id/rate", endpoint(["menuItems","orders"], (req, res, state) => {
   const { menuItems } = state;
   const index = menuItems.findIndex(item => String(item.id) === req.params.id);
   if (index === -1) return res.status(404).json({ error: "Menu item not found" });
@@ -599,6 +605,10 @@ app.post("/api/menu/:id/rate", endpoint(["menuItems"], (req, res, state) => {
     return res.status(400).json({ error: "Rating must be between 1 and 5" });
   }
   const item = menuItems[index];
+  const purchase = state.orders.find(o => o.userId === req.user.id && o.status === "completed" &&
+    o.paymentStatus === "paid" && o.lines?.some(l => l.productId === item.id) && !o.ratedItems?.includes(item.id));
+  if (!purchase) return res.status(409).json({error:"You can rate an item once per paid, collected order."});
+  (purchase.ratedItems ||= []).push(item.id);
   const reviewCount = (item.reviewCount || 0) + 1;
   item.rating = Number(((((item.rating || 0) * (reviewCount - 1)) + rating) / reviewCount).toFixed(1));
   item.reviewCount = reviewCount;
@@ -660,7 +670,7 @@ app.get("/api/orders", endpoint(["orders"], (req, res, state) => {
   res.json(result.map(checkout.present));
 }));
 
-app.post("/api/orders", endpoint(["providers","menuItems","orders","members"], (req, res, state) => {
+app.post("/api/orders", endpoint(["providers","menuItems","orders","members","pilot"], (req, res, state) => {
   const { providers, menuItems, orders, members } = state;
   const { items, providerId, fulfillmentMode = "hub_pickup" } = req.body;
   const customer = req.user.role === "customer";
@@ -677,6 +687,8 @@ app.post("/api/orders", endpoint(["providers","menuItems","orders","members"], (
   const attempt = checkout.attempt(req, orders);
   if (attempt.previous) return res.json(checkout.present(attempt.previous));
   if (attempt.error) return res.status(attempt.code).json({ error: attempt.error });
+  const offer = pilot.booking(state,req);
+  if (offer?.error) return res.status(409).json(offer);
   const stockReservations = new Map();
   const lines = [];
   let subtotal = 0;
@@ -691,10 +703,10 @@ app.post("/api/orders", endpoint(["providers","menuItems","orders","members"], (
       return res.status(409).json({ error: item.name + " is unavailable in the requested quantity" });
     }
     stockReservations.set(item.id, quantity);
-    subtotal += item.price * line.quantity;
+    subtotal += (offer?.price ?? item.price) * line.quantity;
     lines.push(item.name + " (x" + line.quantity + ")");
   }
-  const pass = members.find(m => m.userId === req.user.id && m.status === "active" &&
+  const pass = !offer && members.find(m => m.userId === req.user.id && m.status === "active" &&
     ["weekly","monthly"].includes(m.plan) && Date.parse(m.expiryDate || m.nextBillingDate) > Date.now());
   const discountAmount = pass ? Math.round(subtotal * SUBSCRIPTION_PLANS[pass.plan].shakeDiscountPct / 100) : 0;
   const deliveryFee = fulfillmentMode === "route_handoff" && !pass ? (provider.deliveryFee ?? 25) : 0;
@@ -711,7 +723,7 @@ app.post("/api/orders", endpoint(["providers","menuItems","orders","members"], (
     id: "ord-" + uuidv4(),
     ...attempt,
     lines: Array.from(stockReservations, ([productId,quantity]) => ({
-      productId, quantity, price:menuItems.find(m => m.id === productId).price
+      productId, quantity, price:offer?.price ?? menuItems.find(m => m.id === productId).price
     })),
     ...fields(req.body, ["pickupStop", "pickupTime", "groupName"]),
     userId: customer ? req.user.id : null,
@@ -737,6 +749,8 @@ app.post("/api/orders", endpoint(["providers","menuItems","orders","members"], (
     loyaltyPointsEarned: Math.round(total * 0.1)
   };
 
+  if (offer) Object.assign(order,{pilotId:offer.id,pilotVersion:req.body.version,pickupStop:offer.site,date:offer.day,
+    pickupTime:offer.start+" - "+offer.end+" IST",isGroupOrder:false});
   checkout.reserve(order, req.user);
   orders.unshift(order);
   for (const [itemId, quantity] of stockReservations) {
@@ -889,7 +903,10 @@ app.post("/api/feedback", endpoint(["location","providers","orders","athleteFeed
   if (orderId && !matchingOrder) {
     return res.status(400).json({ error: "The supplied order does not belong to this athlete" });
   }
-  const provider = providers.find(p => p.id === providerId);
+  const verified = matchingOrder?.status === "completed" && matchingOrder.paymentStatus === "paid";
+  if (verified && athleteFeedback.some(f => f.orderId === orderId && f.verifiedOrder))
+    return res.status(409).json({error:"This order already has verified feedback."});
+  const provider = providers.find(p => p.id === (matchingOrder?.providerId ?? providerId));
   const entry = {
     id: `fb-${uuidv4().slice(0, 8)}`,
     athleteName: athleteName.trim(),
@@ -903,7 +920,7 @@ app.post("/api/feedback", endpoint(["location","providers","orders","athleteFeed
     wouldRecommend: wouldRecommend !== false,
     willingnessToPay: willingnessToPay || "₹150-₹250/session",
     comment: comment.trim(),
-    verifiedOrder: Boolean(matchingOrder),
+    verifiedOrder: verified,
     createdAt: new Date().toISOString()
   };
 

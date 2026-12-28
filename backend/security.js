@@ -76,16 +76,19 @@ function installSecurity(app, store) {
         (!req.headers.origin && req.get("X-Refuel-Request") !== "1")))) {
       return res.status(403).json({ error: "Untrusted request origin" });
     }
+    req.token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(cookie + "="))?.slice(cookie.length + 1);
+    const session = sessions.get(req.token);
+    if (session?.expires > Date.now()) req.user = session.user;
+    // Signed-in customers and vendors can share the same venue Wi-Fi.
+    // Keep the aggregate IP and sign-in limits independent of account identity.
+    const writer = req.user ? "account:"+req.user.id : "anonymous:"+req.ip;
     if (limited(req.ip, 240, 60000) ||
-        (write && limited("writes:" + req.ip, 60, 60000)) ||
+        (write && limited("writes:" + writer, 60, 60000)) ||
         (/^\/auth\/(register|login)$/.test(req.path) && limited("auth:" + req.ip, 15, 900000))) {
       return res.status(429).json({ error: "Too many requests. Try again later." });
     }
     if (write && (req.headers["transfer-encoding"] || Number(req.headers["content-length"]) > 0)
         && !req.is("application/json")) return res.status(415).json({ error: "JSON required" });
-    req.token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(cookie + "="))?.slice(cookie.length + 1);
-    const session = sessions.get(req.token);
-    if (session?.expires > Date.now()) req.user = session.user;
     if (req.user?.role === "vendor" && req.user.id !== "staff-vendor") {
       const user = req.user;
       return store.findAccount(user.email).then(account => {
@@ -178,7 +181,7 @@ function installSecurity(app, store) {
   app.use("/api", (req, res, next) => {
     const path = req.path;
     const read = ["GET", "HEAD"].includes(req.method);
-    if ((read && /^\/(health|location|providers(\/nearby)?|routes(\/match)?|menu|business-model|feedback|stats)$/.test(path))
+    if ((read && /^\/(health|pilot|location|providers(\/nearby)?|routes(\/match)?|menu|business-model|feedback|stats)$/.test(path))
         || (req.method === "POST" && path === "/routes/match")) return next();
     if (!req.user) return res.status(401).json({ error: "Sign in required" });
     const { role, providerId } = req.user;
@@ -191,7 +194,7 @@ function installSecurity(app, store) {
     if (req.method === "POST" && role === "vendor" &&
         /^\/orders\/[^/]+\/collect$/.test(path)) return next();
     if (role === "customer" && ((read && ["/orders", "/members/me"].includes(path)) ||
-        (req.method === "POST" && /^\/(orders|feedback|route-requests(\/[^/]+\/vote)?|menu\/[^/]+\/rate)$/.test(path)))) return next();
+        (req.method === "POST" && /^\/(pilot|orders|feedback|route-requests(\/[^/]+\/vote)?|menu\/[^/]+\/rate)$/.test(path)))) return next();
     if (role === "vendor" && ((path === "/orders" && (read || req.method === "POST")) ||
         (req.method === "PATCH" && (/^\/orders\/[^/]+$/.test(path) || path === "/providers/" + providerId)))) return next();
     res.status(403).json({ error: "Access denied" });

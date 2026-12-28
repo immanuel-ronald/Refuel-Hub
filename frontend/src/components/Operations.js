@@ -3,10 +3,11 @@ import { QRCodeSVG } from 'qrcode.react';
 import { API, apiFetch } from '../config';
 import RouteMap from './RouteMap';
 
-export async function call(path, body, method = body !== undefined ? 'POST' : 'GET') {
+export async function call(path, body, method = body !== undefined ? 'POST' : 'GET', key) {
   const init = { method };
   if (body !== undefined) {
     init.headers = { 'Content-Type': 'application/json' };
+    if (key) init.headers['Idempotency-Key'] = key;
     init.body = JSON.stringify(body);
   }
   const res = await apiFetch(API + path, init);

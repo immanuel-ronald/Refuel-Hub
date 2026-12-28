@@ -21,7 +21,7 @@ const ENTITY_TABLES = {
   athleteFeedback: 'feedback',
   routeRequests: 'route_requests',
   badges: 'badges',
-  checkins: 'checkins'
+  pilot: 'pilot', checkins: 'checkins'
 };
 
 function createDatabase() {
@@ -43,6 +43,7 @@ function createDatabase() {
     CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS route_requests (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS badges (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS pilot (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS checkins (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   `);
   return database;
