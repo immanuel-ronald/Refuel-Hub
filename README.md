@@ -238,3 +238,11 @@ Open **Pilot & launch** as an admin. Review the [Phase 5 field guide](PHASE5.md)
 ## Local release rehearsal
 
 Run `npm run rehearse` for the backend suite, frontend production build, mobile Chrome check, clean PostgreSQL pilot, backup comparison and production-mode smoke test. See [Phase 6](PHASE6.md) for prerequisites, expected synthetic totals and field release checks.
+
+## Persistent local Chrome demo
+
+Run `npm run demo:interactive` to open the three roles on http://127.0.0.1:5001. Use the same project folder on every restart. Close the demo and stop its server before starting another copy. The launcher needs the compiled frontend and Chrome. It reuses the SQLite file named by the database entry in `backend/.env.demo.local` under `backend/data/`. New installations use `interactive.db`. A migrated installation can retain its original demo filename.
+
+Saved accounts, orders, inventory, vendor applications, settings and pilot records persist. A past pickup window stays closed. Create a new one in Pilot & launch when needed. Login sessions, live GPS broadcasts and unsaved form inputs are temporary. The standalone backend and Docker profiles use separate databases.
+
+For a manual backup, stop the app and copy both the selected database and `backend/.env.demo.local` together to secure private storage. The latter contains local passwords. Keep both files out of Git. Do not run the seed command on saved data. Run `npm run test:restart` for an isolated two-process Chrome restart test.

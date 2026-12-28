@@ -89,60 +89,18 @@ function saveDB(data) {
   }
 }
 
-function backfillMissingFields(data, legacyData) {
-  if (!legacyData) return false;
-  let dirty = false;
-
-  for (const key of ['providers', 'athleteRoutes', 'athleteFeedback', 'routeRequests']) {
-    if ((!data[key] || data[key].length === 0) && Array.isArray(legacyData[key]) && legacyData[key].length > 0) {
-      data[key] = legacyData[key];
-      dirty = true;
-    }
-  }
-
-  if (Array.isArray(legacyData.menuItems)) {
-    const legacyById = new Map(legacyData.menuItems.map(item => [String(item.id), item]));
-    data.menuItems = (data.menuItems || []).map(item => {
-      const seed = legacyById.get(String(item.id));
-      if (!seed) return item;
-      const merged = {
-        ...seed,
-        ...item,
-        nutritionCategory: item.nutritionCategory || seed.nutritionCategory,
-        icon: item.icon || seed.icon,
-        dietary: item.dietary || seed.dietary,
-        allergens: item.allergens || seed.allergens,
-        available: item.available !== undefined ? item.available : seed.available,
-        stock: item.stock !== undefined ? item.stock : seed.stock,
-        providerIds: item.providerIds || seed.providerIds
-      };
-      if (JSON.stringify(merged) !== JSON.stringify(item)) dirty = true;
-      return merged;
-    });
-
-    for (const seed of legacyData.menuItems) {
-      if (!data.menuItems.some(item => String(item.id) === String(seed.id))) {
-        data.menuItems.push(seed);
-        dirty = true;
-      }
-    }
-  }
-
-  return dirty;
-}
-
 function initDB() {
   const database = createDatabase();
   const seeded = database.prepare('SELECT 1 FROM location WHERE id = 1').get();
   database.close();
-  const legacyData = parseLegacyData();
+
 
   if (seeded) {
     const currentDatabase = createDatabase();
     const data = loadDatabase(currentDatabase);
     currentDatabase.close();
 
-    let dirty = backfillMissingFields(data, legacyData);
+    let dirty = false;
 
     // Legacy credentials were plaintext and roles were self-assigned.
     for (const user of data.users) {
@@ -158,6 +116,8 @@ function initDB() {
     return;
   }
 
+  // Seed only an empty database. An empty collection can be an intentional edit.
+  const legacyData = parseLegacyData();
   if (!legacyData) throw new Error('No seed data found for RefuelHub database');
 
   legacyData.users = [];
